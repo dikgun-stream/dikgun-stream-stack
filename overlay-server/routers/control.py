@@ -15,6 +15,24 @@ from fastapi import APIRouter  # noqa: E402
 router = APIRouter()
 
 
+@router.get("/api/deck")
+async def deck_web(action: str = "", k: str = "") -> dict:
+    """Deck buttons arrive as built-in Website-action GETs.
+
+    The dock's hotkey action drops modifiers unreliably (observed: a
+    Ctrl+Shift+Option key arriving as WIN+key or SHIFT+key depending on the
+    press), but its Website action is deterministic. Every primary key opens
+    this URL; the server runs the same _deck_run the hotkey bridge used.
+    """
+    if k != DECK_KEY:
+        raise HTTPException(403, "bad key")
+    if action not in _DECK_ACTIONS.values():
+        raise HTTPException(400, f"unknown action {action!r}")
+    log.info("deck web %s", action)
+    asyncio.ensure_future(_deck_run(action))
+    return {"ok": True, "action": action}
+
+
 @router.get("/api/status")
 async def status() -> dict:
     counts = await HUB.counts()

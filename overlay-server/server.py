@@ -326,6 +326,11 @@ def _redact_config(cfg: dict) -> dict:
 # mirrors Deck-Action.ps1 exactly (same endpoints, same bodies).
 _DECK_COMBO = {"CTRL": False, "ALT": False, "SHIFT": False, "WIN": False}
 
+# The deck's website-action buttons hit /api/deck with this key. It is a CSRF
+# gate for the GET trigger, not a secret (the server binds loopback only).
+DECK_KEY = os.environ.get("DECK_KEY", "dikgun-deck-2f8c")
+
+
 _DECK_ACTIONS: dict[str, str] = {
     "F1": "golive", "F2": "stop", "F3": "prep", "F4": "streammode",
     "F5": "panic", "F6": "mic", "F7": "hint", "F8": "dashboard", "F9": "chat",

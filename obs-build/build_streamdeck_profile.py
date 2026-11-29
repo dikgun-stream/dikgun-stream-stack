@@ -135,30 +135,33 @@ SCENE_LABELS = {
 }
 
 # page 1 (PRIMARY): the buttons you press every session.
-# These are the dock's BUILT-IN hotkey action (Ctrl+Alt+Shift+F1..F12) - no
-# scripts, no .bat, no Windows security prompts. The overlay server's input
-# watcher polls these keys and runs the same actions Deck-Action.ps1 used to.
+# These use the dock's built-in WEBSITE action (deterministic, no scripts, no
+# security prompts, no modifier games): each key opens the local trigger URL
+# and the overlay server runs the action. The hotkey action turned out to drop
+# modifiers per-press on this device (WIN+key / SHIFT+key observed).
+DECK_KEY = "dikgun-deck-2f8c"
+DECK_BASE = f"http://127.0.0.1:7475/api/deck?k={DECK_KEY}&action="
 PRIMARY = [
-    ("GO\nLIVE",     "all+tt",   RED,    VK_F1 + 0),
-    ("STOP",         "live",     RED,    VK_F1 + 1),
-    ("PREP",         "pipeline", VIOLET, VK_F1 + 2),
-    ("STREAM\nMODE", "clean",    VIOLET, VK_F1 + 3),
-    ("PANIC",        "mic+brb",  RED,    VK_F1 + 4),
-    ("MIC",          "toggle",   AMBER,  VK_F1 + 5),
-    ("HINT",         "reveal",   GREEN,  VK_F1 + 6),
-    ("DASH",         "open",     BLUE,   VK_F1 + 7),
-    ("CHAT",         "open",     BLUE,   VK_F1 + 8),
+    ("GO\nLIVE",     "all+tt",   RED,    "golive"),
+    ("STOP",         "live",     RED,    "stop"),
+    ("PREP",         "pipeline", VIOLET, "prep"),
+    ("STREAM\nMODE", "clean",    VIOLET, "streammode"),
+    ("PANIC",        "mic+brb",  RED,    "panic"),
+    ("MIC",          "toggle",   AMBER,  "mic"),
+    ("HINT",         "reveal",   GREEN,  "hint"),
+    ("DASH",         "open",     BLUE,   "dashboard"),
+    ("CHAT",         "open",     BLUE,   "chat"),
     # TikTok delivery: PREP brings up the relay + tunnel + LIVE Studio feeds
     # without going live; TIKTOK arms the pre-live panel; TIKTOK GO broadcasts.
-    ("TIKTOK",       "arm",      BLUE,   VK_F1 + 9),
-    ("TIKTOK\nGO",   "broadcast", RED,   VK_F1 + 10),
-    ("TIKTOK\nSTOP", "end",      RED,    VK_F1 + 11),
+    ("TIKTOK",       "arm",      BLUE,   "tiktok"),
+    ("TIKTOK\nGO",   "broadcast", RED,   "tiktokgo"),
+    ("TIKTOK\nSTOP", "end",      RED,    "tiktokstop"),
 ]
 
-# page 2 leftovers - also hotkeys now (Ctrl+Alt+Shift+1 and +2)
+# page 2 leftovers - website actions like page 1
 EXTRAS = [
-    ("DEV\nMODE",    "tiled",    VIOLET, VK_1 + 0),
-    ("RESTORE",      "desktop",  PINK,   VK_1 + 1),
+    ("DEV\nMODE",    "tiled",    VIOLET, "devmode"),
+    ("RESTORE",      "desktop",  PINK,   "restore"),
 ]
 
 
@@ -170,10 +173,11 @@ def build_page1(images: Path, page_id: str, page2_id: str) -> dict:
         icon(images / img, label, sub, colour)
         actions[key] = act(label.replace("\n", " "), uuid_str, img, settings, states)
 
-    for i, (label, sub, colour, vk) in enumerate(PRIMARY):
+    for i, (label, sub, colour, action) in enumerate(PRIMARY):
         r, c = divmod(i, 3)
         place(f"admin_{i}.png", label, sub, colour,
-              "com.hotspot.streamdock.system.hotkey", combo(vk), f"{r},{c}")
+              "com.hotspot.streamdock.system.website",
+              {"path": DECK_BASE + action, "openInBrowser": False}, f"{r},{c}")
 
     # LIVE / REC / CLIP close out row 4
     place("obs_stream.png", "LIVE", "toggle", RED, "com.gabilan.obs.studio.action3", {}, "4,0", 2)
@@ -213,9 +217,11 @@ def build_page2(images: Path) -> dict:
     place("obs_prev.png", "PREV", "scene", BLUE, "com.gabilan.obs.studio.action23", {}, "3,2", 2)
     place("obs_stats.png", "STATS", "obs", VIOLET, "com.gabilan.obs.studio.action34", {}, "4,0", 2)
     place("admin_12.png", "DEV\nMODE", "tiled", VIOLET,
-          "com.hotspot.streamdock.system.hotkey", combo(EXTRAS[0][3]), "4,1")
+          "com.hotspot.streamdock.system.website",
+          {"path": DECK_BASE + EXTRAS[0][3], "openInBrowser": False}, "4,1")
     place("admin_13.png", "RESTORE", "desktop", PINK,
-          "com.hotspot.streamdock.system.hotkey", combo(EXTRAS[1][3]), "4,2")
+          "com.hotspot.streamdock.system.website",
+          {"path": DECK_BASE + EXTRAS[1][3], "openInBrowser": False}, "4,2")
 
     icon(images / "page_ind.png", "2/2", "", BLUE)
     actions["5,0"] = act("2/2", "com.hotspot.streamdock.page.indicator", "page_ind.png", {})
