@@ -439,7 +439,10 @@ def _deck_run_streamer_mode(action: str) -> None:
         args += ["-Mode", "dev"]
     else:
         args += ["-Restore"]
-    _sp.Popen(args, creationflags=_sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP,
+    # NOT DETACHED_PROCESS: a fully console-less pwsh exits 0 without running the
+    # script (verified: detached -> no execution, CREATE_NO_WINDOW -> runs). This
+    # is what silently swallowed every STREAM MODE press.
+    _sp.Popen(args, creationflags=_sp.CREATE_NO_WINDOW,
               stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
 
 

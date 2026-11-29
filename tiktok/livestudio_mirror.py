@@ -227,8 +227,26 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
     cur = read_source(src_id) or {}
     tf = cur.get("transform") or {}
     own = tf.get("size") or {}
-    native_w = float(own.get("cx") or 1920)
-    native_h = float(own.get("cy") or 1080)
+
+    def _num(v: object, default: float) -> float:
+        # TL sometimes reports size as the STRING "0" right after creation;
+        # `"0" or default` is truthy, so a naive coercion yields 0px and the
+        # cropped-width maths divides by 1 -> the source explodes (observed:
+        # an inset rendering at 8360x6705).
+        try:
+            f = float(v)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return default
+        return f if f > 0 else default
+
+    if (cl, ct, cr, cb) == (0, 0, 0, 0):
+        # no crop -> the item's own bounds are a safe native base
+        fallback_w, fallback_h = (w if w > 0 else 1920.0), (h if h > 0 else 1080.0)
+    else:
+        # cropped captures are game captures: native is the full frame
+        fallback_w, fallback_h = 1920.0, 1080.0
+    native_w = _num(own.get("cx"), fallback_w)
+    native_h = _num(own.get("cy"), fallback_h)
 
     def to_preview(px, py, pw_, ph_, nw, nh):
         # TL applies `clip` AFTER scaling, in screen space. So the scale must be
@@ -267,7 +285,23 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
             f"try{{ await {S}.source.updateSourceTransform(id, o, true, false);"
             f" return 'ok'; }}catch(e){{ return String(e&&e.message||e); }}")
     r = ls.run(body)
-    return r.get("value") if isinstance(r, dict) else r
+    result = r.get("value") if isinstance(r, dict) else r
+
+    # verify: a wildly wrong scale (the "0"-string trap) must not pass silently
+    if result == "ok" and w > 0 and h > 0:
+        cur2 = read_source(src_id) or {}
+        tf2 = cur2.get("transform") or {}
+        sc2 = (tf2.get("scaleX") or 0, tf2.get("scaleY") or 0)
+        cw = max(1.0, native_w - cl - cr)
+        ch = max(1.0, native_h - ct - cb)
+        vis_w = cw * float(sc2[0] or 0)
+        vis_h = ch * float(sc2[1] or 0)
+        want_w = w / canvas_w * pw
+        want_h = h / canvas_h * ph
+        if want_w > 1 and abs(vis_w - want_w) / want_w > 0.05:
+            return (f"MISMATCH visible={vis_w:.1f}x{vis_h:.1f} want={want_w:.1f}x{want_h:.1f} "
+                    f"(scale {sc2[0]}x{sc2[1]}, native {native_w:.0f}x{native_h:.0f})")
+    return result
 
 
 def existing_ids() -> set[str]:
