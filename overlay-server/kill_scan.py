@@ -33,6 +33,7 @@ import sys
 import time
 
 import scan_lock
+import scanlib
 from pathlib import Path
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
@@ -152,58 +153,12 @@ def frames(video: Path, fps: int):
 
 
 def segments_from_hits(times, pad=20.0, min_gap=10.0, total=None):
-    """Turn kill timestamps into playable windows, merging overlaps.
-
-    Kills deserve a tighter window than laughter: you want the second before and
-    a beat after, not ninety seconds either side.
-    """
-    if not times:
-        return []
-    groups = [[times[0], times[0]]]
-    for t in times[1:]:
-        if t - groups[-1][1] <= min_gap:
-            groups[-1][1] = t
-        else:
-            groups.append([t, t])
-
-    windows = []
-    for first, last in groups:
-        start = max(0.0, first - pad)
-        end = last + pad
-        if total:
-            end = min(end, total)
-        if end - start < 5.0:
-            continue
-        windows.append({
-            "start": round(start, 2),
-            "end": round(end, 2),
-            "kills": None,
-            "first_at": round(first, 2),
-            "last_at": round(last, 2),
-        })
-
-    windows.sort(key=lambda w: w["start"])
-    merged: list[dict] = []
-    for w in windows:
-        if merged and w["start"] <= merged[-1]["end"]:
-            merged[-1]["end"] = max(merged[-1]["end"], w["end"])
-            merged[-1]["last_at"] = max(merged[-1]["last_at"], w["last_at"])
-        else:
-            merged.append(dict(w))
-    return merged
+    """Turn kill timestamps into playable windows (shared driver)."""
+    return scanlib.segments_from_hits(times, pad, min_gap, total)
 
 
 def duration(video: Path) -> float:
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
-            capture_output=True, text=True, timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return float(out.stdout.strip())
-    except Exception:  # noqa: BLE001
-        return 0.0
+    return scanlib.duration(video)
 
 
 def scan_file(video: Path, threshold: float, x_threshold: float,
@@ -254,91 +209,31 @@ def scan_file(video: Path, threshold: float, x_threshold: float,
 # --------------------------------------------------------------------------- index
 
 def load_index() -> dict:
-    try:
-        if INDEX_PATH.is_file():
-            return json.loads(INDEX_PATH.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return {"files": {}}
-    return {"files": {}}
+    return scanlib.load_index(INDEX_PATH)
 
 
 def save_index(idx: dict) -> None:
-    scan_lock.atomic_write_json(INDEX_PATH, idx)
+    scanlib.save_index(INDEX_PATH, idx)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=os.environ.get("DIKGUN_CLIPS", r"C:\Users\JR\Videos"))
-    ap.add_argument("--game", default="Rainbow Six Siege",
-                    help="only scan folders for this game (the marker is R6-specific)")
-    ap.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
-    ap.add_argument("--x-threshold", type=float, default=DEFAULT_X_THRESHOLD)
-    ap.add_argument("--fps", type=int, default=DEFAULT_FPS)
-    ap.add_argument("--pad", type=float, default=20.0)
-    ap.add_argument("--min-gap", type=float, default=10.0)
-    ap.add_argument("--one", help="scan a single file")
-    ap.add_argument("--all", action="store_true")
-    ap.add_argument("--list", action="store_true")
-    ap.add_argument("--rescan", action="store_true")
-    args = ap.parse_args(argv)
+    def one(p, a):
+        return scan_file(p, a.threshold, a.x_threshold, fps=a.fps,
+                         pad=a.pad, min_gap=a.min_gap, verbose=bool(a.one))
 
-    if args.one:
-        target = Path(args.one)
-        print(f"scanning {target.name}")
-        res = scan_file(target, args.threshold, args.x_threshold,
-                        fps=args.fps, pad=args.pad, min_gap=args.min_gap, verbose=True)
-        print(json.dumps(res, indent=1))
-        return 0
+    def summarize(idx):
+        total = sum(v.get("kills", 0) for v in idx["files"].values() if isinstance(v, dict))
+        wins = sum(len(v.get("segments") or []) for v in idx["files"].values() if isinstance(v, dict))
+        return f"done. {total} kills -> {wins} windows across {len(idx['files'])} files"
 
-    root = Path(args.root)
-    if not root.is_dir():
-        print(f"clip root not found: {root}")
-        return 2
-
-    exts = {".mp4", ".mkv", ".mov", ".webm"}
-    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in exts)
-    if args.game:
-        # folder names in this library have doubled spaces ("Rainbow Six  Siege"),
-        # so compare on collapsed whitespace or the filter silently matches nothing
-        def norm(x: str) -> str:
-            return " ".join(x.lower().split())
-
-        want = norm(args.game)
-        files = [p for p in files if want in norm(p.parent.name)]
-
-    if args.list:
-        for p in files:
-            print(f"{duration(p):8.1f}s  {p.relative_to(root)}")
-        print(f"{len(files)} files")
-        return 0
-
-    if not args.all:
-        ap.print_help()
-        return 1
-
-    if not scan_lock.acquire(ROOT, "kill"):
-        return 1
-    idx = load_index()
-    todo = [p for p in files
-            if args.rescan or str(p.relative_to(root)) not in idx["files"]]
-    print(f"{len(files)} R6 files, {len(todo)} to scan "
-          f"(threshold {args.threshold}, fps {args.fps})")
-
-    for i, p in enumerate(todo, 1):
-        rel = str(p.relative_to(root)).replace("\\", "/")
-        print(f"[{i}/{len(todo)}] {rel}", flush=True)
-        res = scan_file(p, args.threshold, args.x_threshold, fps=args.fps,
-                        pad=args.pad, min_gap=args.min_gap)
-        idx["files"][rel] = res
-        if res.get("kills"):
-            print(f"    {res['kills']} kill(s), {len(res['segments'])} window(s)", flush=True)
-        save_index(idx)
-
-    total = sum(v.get("kills", 0) for v in idx["files"].values() if isinstance(v, dict))
-    wins = sum(len(v.get("segments") or []) for v in idx["files"].values() if isinstance(v, dict))
-    scan_lock.release(ROOT, "kill")
-    print(f"done. {total} kills -> {wins} windows across {len(idx['files'])} files")
-    return 0
+    return scanlib.scan_main(
+        "kill", INDEX_PATH, one,
+        extra_args=[(("--threshold",), {"type": float, "default": DEFAULT_THRESHOLD}),
+                    (("--x-threshold",), {"type": float, "default": DEFAULT_X_THRESHOLD}),
+                    (("--fps",), {"type": int, "default": DEFAULT_FPS}),
+                    (("--pad",), {"type": float, "default": 20.0}),
+                    (("--min-gap",), {"type": float, "default": 10.0})],
+        summarize=summarize, argv=argv)
 
 
 if __name__ == "__main__":

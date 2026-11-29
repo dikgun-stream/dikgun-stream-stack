@@ -32,6 +32,7 @@ import wave
 from pathlib import Path
 
 import scan_lock
+import scanlib
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
 
@@ -75,16 +76,7 @@ def extract_audio(video: Path, sr: int = 16000) -> "list[float] | None":
 
 
 def duration(video: Path) -> float:
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
-            capture_output=True, text=True, timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return float(out.stdout.strip())
-    except Exception:  # noqa: BLE001
-        return 0.0
+    return scanlib.duration(video)
 
 
 # --------------------------------------------------------------------------- model
@@ -123,6 +115,20 @@ def laughter_curve(audio) -> "list[float]":
     if not idx:
         return [0.0] * len(scores)
     return scores[:, idx].max(axis=1).tolist()
+
+
+# --------------------------------------------------------------------------- scan
+
+def segments_from_curve(curve, threshold, min_gap=8.0, pad=90.0, total=None):
+    """Turn a laughter curve into playable windows (shared driver)."""
+    times = [i * WINDOW for i, v in enumerate(curve) if v >= threshold]
+
+    def window(start, end, first, last):
+        return {"start": round(start, 2), "end": round(end, 2),
+                "laugh_at": round(first, 2), "laugh_until": round(last, 2)}
+
+    return scanlib.segments_from_hits(times, pad, min_gap, total,
+                                      window=window, merge_keys=("laugh_until",))
 
 
 # --------------------------------------------------------------------------- scan
@@ -204,83 +210,24 @@ def scan_file(video: Path, threshold: float, verbose: bool = False,
 # --------------------------------------------------------------------------- index
 
 def load_index() -> dict:
-    try:
-        if INDEX_PATH.is_file():
-            return json.loads(INDEX_PATH.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        pass
-    return {"files": {}}
+    return scanlib.load_index(INDEX_PATH)
 
 
 def save_index(idx: dict) -> None:
-    scan_lock.atomic_write_json(INDEX_PATH, idx)
+    scanlib.save_index(INDEX_PATH, idx)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", default=os.environ.get("DIKGUN_CLIPS", r"C:\Users\JR\Videos"))
-    ap.add_argument("--threshold", type=float, default=0.10,
-                    help="laughter probability needed to count (0.02 recalls a lot, "
-                         "0.05 is a reasonable precision/recall trade, 0.1+ is confident)")
-    ap.add_argument("--pad", type=float, default=90.0,
-                    help="seconds either side of a detection (90 = a 3 minute window). "
-                         "Most recordings here are only 2-5 minutes, so 90 collapses to "
-                         "the whole file -- drop to 30-45 for more, tighter clips.")
-    ap.add_argument("--min-gap", type=float, default=8.0,
-                    help="detections closer together than this are one event")
-    ap.add_argument("--one", help="scan a single file")
-    ap.add_argument("--all", action="store_true")
-    ap.add_argument("--list", action="store_true")
-    ap.add_argument("--rescan", action="store_true")
-    args = ap.parse_args(argv)
+    def one(p, a):
+        return scan_file(p, a.threshold, verbose=bool(a.one), pad=a.pad, min_gap=a.min_gap)
 
-    root = Path(args.root)
-    if not root.is_dir():
-        print(f"clip root not found: {root}")
-        return 2
-
-    exts = {".mp4", ".mkv", ".mov", ".webm"}
-    files = sorted(p for p in root.rglob("*") if p.suffix.lower() in exts)
-
-    if args.list:
-        for p in files:
-            print(f"{duration(p):8.1f}s  {p.relative_to(root)}")
-        return 0
-
-    if args.one:
-        target = Path(args.one)
-        print(f"scanning {target.name}")
-        print(f"  size {target.stat().st_size/1e6:.0f} MB")
-        res = scan_file(target, args.threshold, verbose=True, pad=args.pad, min_gap=args.min_gap)
-        print(f"  result: {res}")
-        return 0 if res.get("ok") else 1
-
-    if not args.all:
-        ap.print_help()
-        return 1
-
-    if not scan_lock.acquire(ROOT, "laughter"):
-        return 1
-    idx = load_index()
-    todo = [p for p in files
-            if args.rescan or str(p.relative_to(root)) not in idx["files"]]
-    print(f"{len(files)} files, {len(todo)} to scan, threshold {args.threshold}")
-
-    for i, p in enumerate(todo, 1):
-        rel = str(p.relative_to(root)).replace("\\", "/")
-        print(f"[{i}/{len(todo)}] {rel}", flush=True)
-        res = scan_file(p, args.threshold, pad=args.pad, min_gap=args.min_gap)
-        idx["files"][rel] = res
-        if res.get("ok") and res["segments"]:
-            print(f"    {len(res['segments'])} window(s), peak {res['peak']}", flush=True)
-        save_index(idx)
-
-    total = sum(len(v.get("segments") or []) for v in idx["files"].values())
-    scan_lock.release(ROOT, "laughter")
-    print(f"done. {total} laughter windows across {len(idx['files'])} files")
-    return 0
+    return scanlib.scan_main(
+        "laughter", INDEX_PATH, one,
+        extra_args=[(("--threshold",), {"type": float, "default": 0.10}),
+                    (("--pad",), {"type": float, "default": 90.0}),
+                    (("--min-gap",), {"type": float, "default": 8.0})],
+        argv=argv)
 
 
 if __name__ == "__main__":
     sys.exit(main())
-
