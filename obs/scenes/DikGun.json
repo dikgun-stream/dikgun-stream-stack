@@ -265,13 +265,13 @@
       "private_settings": {},
       "filters": [
         {
-          "name": "RT Gamma 1",
+          "name": "RT Gamma",
           "id": "color_filter_v2",
           "versioned_id": "color_filter_v2",
           "settings": {
-            "brightness": 0.12,
-            "contrast": -0.04,
-            "saturation": 0.06,
+            "brightness": 0.0,
+            "contrast": 0.06,
+            "saturation": 0.1,
             "hue_shift": 0.0,
             "opacity": 1.0,
             "color": 4294967295,
@@ -280,7 +280,7 @@
             "key_color_similarity": 80,
             "key_color_smoothness": 80,
             "brightness_luma": true,
-            "gamma": 0.08
+            "gamma": 0.35
           },
           "enabled": true
         }

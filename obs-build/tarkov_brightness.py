@@ -24,8 +24,10 @@ import sys
 from pathlib import Path
 
 SOURCE = "SRC_Capture_Tarkov"
-FILTER = "RT Gamma 1"
-DEFAULTS = {"brightness": 0.12, "contrast": -0.04, "saturation": 0.06, "gamma": 0.08}
+FILTER = "RT Gamma"
+# gamma-first: additive brightness lifts the blacks and reads as a grey
+# film; gamma raises the shadows while keeping 0 at 0.
+DEFAULTS = {"brightness": 0.0, "contrast": 0.06, "saturation": 0.10, "gamma": 0.35}
 
 COLLECTION = Path(os.environ["APPDATA"]) / "obs-studio" / "basic" / "scenes" / "DikGun.json"
 REPO_COPY = Path(__file__).resolve().parent.parent / "obs" / "scenes" / "DikGun.json"
