@@ -31,7 +31,7 @@ GetAsyncKeyState.restype = ctypes.c_short
 _KEYS: dict[int, str] = {
     0x08: "BACKSPACE", 0x09: "TAB", 0x0D: "ENTER", 0x1B: "ESC", 0x20: "SPACE",
     0xA0: "SHIFT", 0xA1: "SHIFT", 0xA2: "CTRL", 0xA3: "CTRL",
-    0xA4: "ALT", 0xA5: "ALT",
+    0xA4: "ALT", 0xA5: "ALT", 0x5B: "WIN", 0x5C: "WIN",
     0x25: "LEFT", 0x26: "UP", 0x27: "RIGHT", 0x28: "DOWN",
     0xBA: ";", 0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: ".", 0xBF: "/",
     0xC0: "`", 0xDB: "[", 0xDC: "\\", 0xDD: "]", 0xDE: "'",
@@ -52,6 +52,24 @@ _MOUSE: dict[int, str] = {
 }
 
 ALL_KEYS: list[str] = sorted(set(_KEYS.values()) | set(_MOUSE.values()))
+
+# LEFT and RIGHT variants of a modifier share one logical name (0xA0/0xA1 ->
+# "SHIFT"). Polling per-vk and emitting per-name made the second variant report
+# an instant key-up in the same pass, so a held modifier always ended as
+# "released" - which is exactly what kept the deck combos from matching. Group
+# the vks per logical name and emit only when the GROUP state changes.
+_KEY_GROUPS: list[tuple[str, list[int]]] = []
+_seen: dict[str, list[int]] = {}
+for _vk, _name in _KEYS.items():
+    _seen.setdefault(_name, []).append(_vk)
+for _name, _vks in _seen.items():
+    _KEY_GROUPS.append((_name, _vks))
+_MOUSE_GROUPS: list[tuple[str, list[int]]] = []
+_seen_m: dict[str, list[int]] = {}
+for _vk, _name in _MOUSE.items():
+    _seen_m.setdefault(_name, []).append(_vk)
+for _name, _vks in _seen_m.items():
+    _MOUSE_GROUPS.append((_name, _vks))
 
 
 def _down(vk: int) -> bool:
@@ -94,13 +112,13 @@ class InputWatcher:
             time.sleep(self.period)
 
     def _poll_once(self) -> None:
-        for vk, name in _KEYS.items():
-            now = _down(vk)
+        for name, vks in _KEY_GROUPS:
+            now = any(_down(vk) for vk in vks)
             if now != self._state[name]:
                 self._state[name] = now
                 self.on_event("key", name, now)
-        for vk, name in _MOUSE.items():
-            now = _down(vk)
+        for name, vks in _MOUSE_GROUPS:
+            now = any(_down(vk) for vk in vks)
             if now != self._state[name]:
                 self._state[name] = now
                 self.on_event("mouse", name, now)

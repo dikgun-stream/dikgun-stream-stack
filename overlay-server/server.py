@@ -324,7 +324,7 @@ def _redact_config(cfg: dict) -> dict:
 # overlay, so the deck needs no scripts of any kind - which is also what stops
 # the Windows "security warning" the .bat buttons were producing. The map below
 # mirrors Deck-Action.ps1 exactly (same endpoints, same bodies).
-_DECK_COMBO = {"CTRL": False, "ALT": False, "SHIFT": False}
+_DECK_COMBO = {"CTRL": False, "ALT": False, "SHIFT": False, "WIN": False}
 
 _DECK_ACTIONS: dict[str, str] = {
     "F1": "golive", "F2": "stop", "F3": "prep", "F4": "streammode",
@@ -370,6 +370,8 @@ async def _deck_run(action: str) -> None:
                 async with session.get(base + "/api/obs/audio",
                                        timeout=aiohttp.ClientTimeout(total=15)) as r:
                     audio = await r.json()
+                if r.status >= 400:
+                    log.warning("deck mic: /api/obs/audio -> %s", r.status)
                 mic = next((x for x in audio.get("sources", [])
                             if x.get("name") == "Mic/Aux"), None)
                 if mic:
@@ -442,11 +444,20 @@ def _on_input_change(kind: str, name: str, down: bool) -> None:
     # first in the same 60 Hz pass.
     if name in _DECK_COMBO:
         _DECK_COMBO[name] = down
-    elif (down and kind == "key" and name in _DECK_ACTIONS
-          and _DECK_COMBO["CTRL"] and _DECK_COMBO["ALT"] and _DECK_COMBO["SHIFT"]):
-        loop = _INPUT_LOOP
-        if loop is not None:
-            loop.call_soon_threadsafe(_deck_fire, _DECK_ACTIONS[name])
+    elif down and kind == "key" and name in _DECK_ACTIONS:
+        ctrl = _DECK_COMBO["CTRL"]
+        shift = _DECK_COMBO["SHIFT"]
+        if ctrl and shift:
+            # The deck's "Option" flag is ambiguous (Alt? Win?); require only the
+            # two modifiers that are certain, and let ALT/WIN be whatever it is.
+            loop = _INPUT_LOOP
+            if loop is not None:
+                loop.call_soon_threadsafe(_deck_fire, _DECK_ACTIONS[name])
+        else:
+            # near-miss: log exactly which modifiers were held so the deck's
+            # actual encoding is visible in the server log
+            held = [k for k, v in _DECK_COMBO.items() if v]
+            log.info("deck near-miss %s held=%s", name, held or "none")
     loop, queue = _INPUT_LOOP, _INPUT_QUEUE
     if loop is None or queue is None:
         return
