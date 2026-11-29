@@ -1,58 +1,53 @@
-# Stream Deck Profile — AJAZZ AKP153E
+# Stream Dock (AJAZZ) — zero-script layout
 
-Generated 2026-11-17. Profile: **"DikGun Stream"** (16 of 18 keys used).
+Every key uses the dock's **built-in** actions. There are no `.bat`, `.ps1`,
+`.exe` or `.lnk` launchers on the deck anymore, which is exactly what stops
+Windows from showing the "Open File - Security Warning" prompt.
 
-## Activate it
+## How it works
 
-1. Open **Stream Dock AJAZZ** (already running).
-2. Profile dropdown → select **DikGun Stream**.
-   If it isn't listed, restart the app so it rescans the profiles folder.
+- **Built-in Hotkey action** sends `Ctrl+Alt+Shift+F1..F12` (page 1) and
+  `Ctrl+Alt+Shift+1..2` (page 2 extras).
+- The overlay server's input watcher already polls F1-F12, digits and the
+  modifier keys for the input overlay (GetAsyncKeyState polling - deliberately
+  no keyboard hooks, anti-cheat safe), so the same poller detects the combos.
+- `server.py::_deck_run` then performs the exact actions the old Deck-Action.ps1
+  called: same endpoints, same bodies. Streamer-Mode invocations are spawned
+  detached with DEVNULL handles (the pattern that avoids the old pipe deadlock).
 
-## Layout
+## Key map
 
-Columns are left→right (col 0-2), rows top→bottom (row 0-5).
+| Key (Ctrl+Alt+Shift+) | Action                          |
+|-----------------------|---------------------------------|
+| F1                    | GO LIVE (prep + TikTok arm)     |
+| F2                    | STOP everything                 |
+| F3                    | PREP pipeline                   |
+| F4                    | STREAM MODE                     |
+| F5                    | PANIC                           |
+| F6                    | MIC toggle                      |
+| F7                    | HINT reveal                     |
+| F8                    | DASH (dashboard app window)     |
+| F9                    | CHAT (chatroom app window)      |
+| F10                   | TIKTOK arm                      |
+| F11                   | TIKTOK GO                       |
+| F12                   | TIKTOK STOP                     |
+| 1                     | DEV MODE                        |
+| 2                     | RESTORE                         |
 
-| Row | Col 0 | Col 1 | Col 2 |
-|---|---|---|---|
-| **0** | TARKOV `F13` | DEADLOCK `F14` | APEX `F15` |
-| **1** | CODE `F16` | TALKING `F17` | SCREEN `F18` |
-| **2** | STARTING `F19` | BRB `F20` | ENDING `F21` |
-| **3** | **LIVE** (stream toggle) | **REC** (record toggle) | **CLIP** (replay buffer) |
-| **4** | **VCAM** (virtual camera) | NEXT scene | PREV scene |
-| **5** | **STATS** (OBS stats) | — | — |
+Page 2 keeps the built-in hotkey scene switches (F13-F21 in OBS), and the OBS
+plugin keys (LIVE/REC/CLIP/VCAM/NEXT/PREV/STATS) are StreamDock's OBS plugin
+actions.
 
-## How the two halves work — and why one half needs setup
+## Rebuilding the profile
 
-**The 9 scene keys work immediately.** They send bare **F13–F21**. Those are
-real Windows virtual keys that no physical keyboard has, so they never collide
-with anything. OBS is already bound: F13→`GAME_Tarkov` … F21→`SHOW_Ending`, and
-OBS kept those bindings through a save cycle (verified).
+Close the Stream Dock AJAZZ app first (it overwrites the manifests on exit),
+then:
 
-**The 7 plugin keys need the OBS plugin connected once.** They use
-`com.gabilan.obs` (OBS Studio – StreamDock), whose per-action settings are empty —
-all connection config lives in the plugin itself. Until it's pointed at OBS,
-those buttons do nothing.
+```
+python obs-build\build_streamdeck_profile.py
+```
 
-To connect it: add any OBS action to a spare key, open its settings panel, and
-set host `127.0.0.1`, port `4455`, and the OBS WebSocket password (the same one
-in `%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`). There's also
-a **"Connection Tutorial"** action in the plugin that walks through it.
+Reopen the app. The profile GUID is fixed, so no re-registration is needed.
 
-## Why F13–F24 instead of modifier chords
-
-OBS exposes *separate* hotkeys for start/stop and a separate mute/unmute — there
-are no true "toggle" hotkeys for most things. Modifier chords like Ctrl+Alt+3
-also risk colliding with application shortcuts. F13–F24 sidestep both problems:
-one key, one action, zero collision risk. Reserve them for OBS only.
-
-## Regenerating / editing
-
-`build_streamdeck_profile.py` writes the whole profile — icons included — into
-`%APPDATA%\HotSpot\StreamDock\profiles\`.
-
-Edit the `SCENES` list or the block of `place(...)` calls and re-run. It writes a
-**new** profile each time (fresh GUID), so your existing profiles are untouched.
-
-Note: StreamDock's profile grid is addressed `"row,col"` with 3 columns. The
-`KeyModifiers` field is a constant `65536`; the actual modifier state lives in
-the `KeyCtrl` / `KeyShift` / `KeyOption` / `KeyCmd` booleans.
+The deck only sends key combos; if a button does nothing, check that the overlay
+server (port 7475) is running - it is the bridge.
