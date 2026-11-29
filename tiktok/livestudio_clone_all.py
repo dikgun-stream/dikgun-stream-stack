@@ -49,13 +49,13 @@ def scene_pairs() -> tuple[list[str], dict[str, str]]:
 
 
 def add_items(items: list[dict], track: int, canvas: tuple[int, int],
-              base: str, token: str) -> tuple[int, int]:
+              base: str, token: str, with_camera: bool = False) -> tuple[int, int]:
     """Add one track's items to the CURRENT TL scene; returns (added, skipped)."""
     mirror.canvas_w, mirror.canvas_h = canvas
     added = skipped = 0
     for item in items:
-        if item["kind"] == "dshow_input":
-            print(f"      skip  camera {str(item['name'])[:22]}")
+        if item["kind"] == "dshow_input" and not with_camera:
+            print(f"      skip  camera {str(item['name'])[:22]} (--with-camera to clone via OBS Virtual Camera)")
             skipped += 1
             continue
         desc = mirror.build_descriptor(item, base, token)
@@ -94,6 +94,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--only", default="", help="comma list of scene names to limit")
+    ap.add_argument("--with-camera", action="store_true",
+                    help="also clone camera sources (uses OBS Virtual Camera - enable it in OBS first)")
     args = ap.parse_args(argv)
 
     try:
@@ -143,10 +145,10 @@ def main(argv=None) -> int:
         cv = created.get("value")
         print(f"    scene: {cv}")
         time.sleep(1.5)
-        a0, _s0 = add_items(mirror.load_obs_scene(name)["items"], 0, canvas[0], base, token)
+        a0, _s0 = add_items(mirror.load_obs_scene(name)["items"], 0, canvas[0], base, token, args.with_camera)
         a1 = 0
         if name in vert:
-            a1, _s1 = add_items(mirror.load_obs_scene(vert[name])["items"], 1, canvas[1], base, token)
+            a1, _s1 = add_items(mirror.load_obs_scene(vert[name])["items"], 1, canvas[1], base, token, args.with_camera)
         snap = ls.run(f"const s = await {S}.source.getCurrentSceneSourceParamsSnapshot() || [];"
                       f"return JSON.stringify({{n: s.length, t0: s.filter(x=>x.track===0).length, t1: s.filter(x=>x.track===1).length}});")
         print(f"    added: landscape={a0} portrait={a1}   scene now holds: {snap.get('value')}")

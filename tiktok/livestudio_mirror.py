@@ -113,12 +113,17 @@ def build_descriptor(item: dict, base: str, token: str) -> dict | None:
         r = ls.run(f"const d = await {S}.source.enumCameraDevices() || []; return d;")
         devs = r.get("value") if isinstance(r, dict) else []
         chosen = None
+        # 1. OBS Virtual Camera: safe alongside OBS's own stream (separate device)
         for d in (devs or []):
             if d.get("isVirtualCamera"):
-                continue
-            if want_name and want_name.lower() in str(d.get("name", "")).lower():
                 chosen = d
                 break
+        # 2. otherwise the physical device OBS uses - this WILL starve OBS's camera
+        if not chosen:
+            for d in (devs or []):
+                if want_name and want_name.lower() in str(d.get("name", "")).lower():
+                    chosen = d
+                    break
         if not chosen:
             for d in (devs or []):
                 if not d.get("isVirtualCamera"):
@@ -213,6 +218,28 @@ def native_size(item: dict) -> tuple[float, float]:
     return item["bounds"]
 
 
+_CANVAS_ATTR: dict[int, tuple[float, float]] = {}
+
+
+def canvas_attr(track: int) -> tuple[float, float]:
+    """The preview canvas's backing-store size - TL's transform space.
+
+    Read from the canvas element attributes (stable), not CSS width/height
+    (which follows window layout and gave us mid-resize garbage).
+    """
+    if track in _CANVAS_ATTR:
+        return _CANVAS_ATTR[track]
+    expr = ("(() => { const out = []; for (const e of document.querySelectorAll('canvas')) {"
+            "if (e.width > 60 && e.height > 60) out.push([e.width, e.height]); } return out; })()")
+    r = ls.eval_probe(expr)
+    sizes = r.get("value") if isinstance(r.get("value"), list) else []
+    wide = max((s for s in sizes if s[0] > s[1]), default=[672, 378], key=lambda s: s[0])
+    tall = max((s for s in sizes if s[1] > s[0]), default=[216, 384], key=lambda s: s[1])
+    _CANVAS_ATTR[0] = (float(wide[0]), float(wide[1]))
+    _CANVAS_ATTR[1] = (float(tall[0]), float(tall[1]))
+    return _CANVAS_ATTR[track]
+
+
 def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int],
                    native: tuple[float, float] | None = None) -> dict:
     """Place a source at its OBS rect, in LIVE Studio's own coordinate space.
@@ -232,8 +259,9 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int],
     x, y = item["pos"]
     cl, ct, cr, cb = item["crop"]
 
-    # preview space == canvas space (see comment below)
-    pw, ph = float(canvas_w), float(canvas_h)
+    # transform space = preview backing store (see canvas_attr)
+    pw, ph = canvas_attr(1 if canvas_h > canvas_w else 0)
+    fx, fy = pw / float(canvas_w), ph / float(canvas_h)
 
     cur = read_source(src_id) or {}
     tf = cur.get("transform") or {}
@@ -270,11 +298,11 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int],
         # black on the right for the 420/420 Tarkov band).
         cw = max(1.0, nw - cl - cr)
         ch = max(1.0, nh - ct - cb)
-        # canvas-space values: scale = target/native(cropped), translate = pos - crop*scale
-        sx = pw_ / cw
-        sy = ph_ / ch
-        tx = px - cl * sx
-        ty = py - ct * sy
+        # target rect in backing-store units, scale from the cropped native size
+        tx = px * fx - cl * ((pw_ * fx) / cw)
+        ty = py * fy - ct * ((ph_ * fy) / ch)
+        sx = (pw_ * fx) / cw
+        sy = (ph_ * fy) / ch
         return tx, ty, sx, sy
 
     tx, ty, sx, sy = to_preview(x, y, w, h, native_w, native_h)
