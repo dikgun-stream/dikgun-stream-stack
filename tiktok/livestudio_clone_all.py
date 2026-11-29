@@ -81,7 +81,7 @@ def add_items(items: list[dict], track: int, canvas: tuple[int, int],
         av = res.get("value") if isinstance(res, dict) else None
         sid = (av or {}).get("id")
         if sid and (av or {}).get("result"):
-            mirror.apply_geometry(sid, item, canvas)
+            mirror.apply_geometry(sid, item, canvas, native=mirror.native_size(item))
             added += 1
             print(f"      + {desc['type']:7} {str(item['name'])[:26]:28} "
                   f"{int(w)}x{int(h)} at ({int(item['pos'][0])},{int(item['pos'][1])})")

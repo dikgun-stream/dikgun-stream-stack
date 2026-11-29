@@ -197,7 +197,24 @@ def live_preview_rect() -> dict | None:
     return v[0]
 
 
-def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
+def native_size(item: dict) -> tuple[float, float]:
+    """The source's own pixel size before any OBS crop.
+
+    game captures render the game at its window size (1080p here); browser pages
+    carry their size in the OBS browser settings. Clip values are in THIS space.
+    """
+    if item["kind"] == "game_capture":
+        # clip offsets are in the CAPTURE's pixels (the game renders 1080p), not
+        # in the item's cropped bounds
+        return 1920.0, 1080.0
+    # browsers: the page is scaled to the item bounds, so the bounds ARE the
+    # native space (the shared browser source's own width/height often belongs to
+    # a different scene, e.g. 1920x1080 settings shown at 1080x1920 here)
+    return item["bounds"]
+
+
+def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int],
+                   native: tuple[float, float] | None = None) -> dict:
     """Place a source at its OBS rect, in LIVE Studio's own coordinate space.
 
     The rules were reverse-engineered from a working source the user added by
@@ -215,14 +232,8 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
     x, y = item["pos"]
     cl, ct, cr, cb = item["crop"]
 
-    pv = live_preview_rect()
-    if not pv:
-        # Never place sources on a guessed canvas silently: that is how a whole
-        # scene ends up mis-scaled with no error anywhere.
-        print(f"  !! WARNING: no LIVE Studio preview canvas found for {canvas_w}x{canvas_h} - "
-              f"geometry is a GUESS (0.2x). Maximise/foreground LIVE Studio and re-run --refit.")
-        pv = {"w": int(canvas_w * 0.2), "h": int(canvas_h * 0.2)}
-    pw, ph = pv["w"], pv["h"]
+    # preview space == canvas space (see comment below)
+    pw, ph = float(canvas_w), float(canvas_h)
 
     cur = read_source(src_id) or {}
     tf = cur.get("transform") or {}
@@ -245,8 +256,11 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
     else:
         # cropped captures are game captures: native is the full frame
         fallback_w, fallback_h = 1920.0, 1080.0
-    native_w = _num(own.get("cx"), fallback_w)
-    native_h = _num(own.get("cy"), fallback_h)
+    if native:
+        native_w, native_h = float(native[0]), float(native[1])
+    else:
+        native_w = _num(own.get("cx"), fallback_w)
+        native_h = _num(own.get("cy"), fallback_h)
 
     def to_preview(px, py, pw_, ph_, nw, nh):
         # TL applies `clip` AFTER scaling, in screen space. So the scale must be
@@ -256,10 +270,11 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
         # black on the right for the 420/420 Tarkov band).
         cw = max(1.0, nw - cl - cr)
         ch = max(1.0, nh - ct - cb)
-        sx = (pw_ / canvas_w * pw) / cw
-        sy = (ph_ / canvas_h * ph) / ch
-        tx = px / canvas_w * pw - cl * sx
-        ty = py / canvas_h * ph - ct * sy
+        # canvas-space values: scale = target/native(cropped), translate = pos - crop*scale
+        sx = pw_ / cw
+        sy = ph_ / ch
+        tx = px - cl * sx
+        ty = py - ct * sy
         return tx, ty, sx, sy
 
     tx, ty, sx, sy = to_preview(x, y, w, h, native_w, native_h)
@@ -374,7 +389,7 @@ def refit_all() -> int:
         cnv = canvas.get(track) or (1920, 1080)
         global canvas_w, canvas_h
         canvas_w, canvas_h = cnv
-        res = apply_geometry(s["id"], item, cnv)
+        res = apply_geometry(s["id"], item, cnv, native=native_size(item))
         fixed += 1
     print(f"  refit: re-applied geometry to {fixed} source(s) against the live preview")
     return fixed
@@ -482,7 +497,7 @@ def main(argv=None) -> int:
         if not sid or not (av or {}).get("result"):
             print(f"      FAILED: {json.dumps(av)[:160]}")
             continue
-        setres = apply_geometry(sid, item, cnv)
+        setres = apply_geometry(sid, item, cnv, native=native_size(item))
         print(f"      added id={sid[:8]} geometry={setres}")
         time.sleep(0.5)
 
