@@ -422,12 +422,12 @@ class AutoClipper:
         saved_at = time.monotonic()
         try:
             buf = await self._buffer_seconds()
-            dur = self._file_duration(path)
+            dur = await asyncio.to_thread(self._file_duration, path)
             start, end = trim_window(pend["hits"], saved_at, buf,
                                      float(self.cfg["pre"]), float(self.cfg["post"]),
                                      dur)
             out = self._out_path(path, len(pend["hits"]))
-            ok = self._trim(path, out, start, end)
+            ok = await asyncio.to_thread(self._trim, path, out, start, end)
             if ok:
                 # Front-load what we already know: kill offsets inside the trimmed
                 # clip. Writing them here means the promo pipeline (and any future

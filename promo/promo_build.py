@@ -149,7 +149,7 @@ def load_kills(games: list[str]) -> list[dict]:
 
     pools: dict[str, list[dict]] = {}
     for h in data.get("highlights", []):
-        if h.get("source") not in ("kill", "marker"):
+        if h.get("source") not in ("kill", "marker", "curated", "autoclip"):
             continue
         game = h.get("game") or "?"
         if games and not any(g.lower() in game.lower() for g in games):
@@ -160,6 +160,7 @@ def load_kills(games: list[str]) -> list[dict]:
             pools.setdefault(game, []).append({
                 "rel": h["rel"], "mount": h["mount"], "game": game,
                 "start": float(w[0]), "end": float(w[1]),
+                "source": h.get("source", "kill"),
             })
     # round-robin across games: concatenating by game would put 25 seconds of
     # Deadlock back to back before Apex ever appears
@@ -389,8 +390,12 @@ def extract(src: Path, start: float, length: float, out: Path,
                     pass
 
 
-# server-side padding: the API builds windows as [moment - 5, moment + 3]
+# server-side padding: kill/marker windows are [moment - 5, moment + 3] on the
+# API side, while curated/autoclip windows are already the moment itself
 PAD_BEFORE = 5.0
+
+def window_pad(source: str) -> float:
+    return 0.0 if source in ("curated", "autoclip") else PAD_BEFORE
 KILL_LEAD = 0.30      # start this far before the kill; 0.45 starved the tail
 KILL_TAIL = 1.55      # and hold this long, so the kill and its result are shown
 
@@ -565,7 +570,7 @@ def plan(music: dict, kills: list[dict], t0: float, duration: float,
 
         if is_drop:
             # ---- drop: the kill must be ON screen, straddled by the cut
-            kill_at = clip["start"] + PAD_BEFORE
+            kill_at = clip["start"] + window_pad(clip.get("source", "kill"))
             take_start = max(clip["start"], kill_at - KILL_LEAD)
             seg_end = min(next_grid(t), t + KILL_TAIL)
             seg_len = max(0.7, min(seg_end - t, KILL_TAIL, remaining))

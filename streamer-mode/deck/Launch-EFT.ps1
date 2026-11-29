@@ -18,6 +18,8 @@ param([switch]$DryRun, [switch]$Silent, [int]$PlayTimeoutSec = 90, [int]$MaxClic
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $env:LOCALAPPDATA 'StreamerMode\launcher.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
+# Register the game with stream mode so entering it never closes the game
+Add-Content -Path (Join-Path $env:LOCALAPPDATA 'StreamerMode\game-keep.txt') -Value 'EscapeFromTarkov' -Encoding utf8
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $py = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
 

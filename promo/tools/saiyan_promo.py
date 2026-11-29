@@ -133,7 +133,8 @@ def concat(parts: list[Path], out: Path) -> None:
             fh.write(f"file '{p.as_posix()}'\n")
         listing = fh.name
     run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
-         "-i", listing, "-c", "copy", str(out)])
+         "-i", listing, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+         "-pix_fmt", "yuv420p", "-r", str(FPS), str(out)])
 
 
 def mux(body: Path, music: Path, out: Path, booms_at: list[float], boom_wav: Path) -> None:

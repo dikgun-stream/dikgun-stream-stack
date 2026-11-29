@@ -153,8 +153,8 @@ class Hub:
         dead = []
         for ws in targets:
             try:
-                await ws.send_json(payload)
-            except Exception:  # noqa: BLE001
+                await asyncio.wait_for(ws.send_json(payload), timeout=5.0)
+            except Exception:  # noqa: BLE001 - a wedged socket must not stall the fan-out
                 dead.append(ws)
         for ws in dead:
             await self.drop_overlay(ch, ws)

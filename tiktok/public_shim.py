@@ -47,6 +47,12 @@ TOKEN = "changeme"
 VIEWPORT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewport_state.json")
 
 
+def _safe(name: str) -> bool:
+    """Reject traversal in path segments before they reach urllib's normaliser."""
+    n = name or ""
+    return bool(n) and ".." not in n and "\\" not in n and "%2e" not in n.lower() and n.strip(".") != ""
+
+
 def _fetch(path: str, timeout: float = 15.0) -> tuple[int, str, bytes]:
     req = urllib.request.Request(f"{UP_HTTP}{path}",
                                  headers={"User-Agent": "dsh-overlay-shim/1.0"})
@@ -74,6 +80,7 @@ video{width:100%;height:100%;object-fit:fill;display:block}
 // HLS, not WebRTC: mediamtx refuses H264 with B-frames (OBS NVENC emits them) and
 // WebRTC drops the AAC audio track. HLS carries both, and its muxers run anyway.
 var P = new URLSearchParams(location.search).get('path') || 'portrait';
+var T = '__TOKEN__';
 var v = document.getElementById('v');
 function beacon(extra) {
   var q = 'path=' + encodeURIComponent(P) + '&w=' + innerWidth + '&h=' + innerHeight +
@@ -100,7 +107,7 @@ if (!window.Hls) {
   fail('hls.js did not load');
 } else if (Hls.isSupported()) {
   var hls = new Hls({ liveDurationInfinity: true, lowLatencyMode: true, enableWorker: false });
-  hls.loadSource('/hls/' + P + '/index.m3u8');
+  hls.loadSource('/hls/' + T + '/' + P + '/index.m3u8');
   hls.attachMedia(v);
   hls.on(Hls.Events.MANIFEST_PARSED, function () { beacon('manifest'); playAudio(); });
   hls.on(Hls.Events.FRAG_PLAYING, function () { beacon('playing'); });
@@ -112,7 +119,7 @@ if (!window.Hls) {
     }
   });
 } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
-  v.src = '/hls/' + P + '/index.m3u8';
+  v.src = '/hls/' + T + '/' + P + '/index.m3u8';
   playAudio();
 } else {
   fail('no HLS support');
@@ -160,7 +167,7 @@ def make_app() -> FastAPI:
         """WebRTC player for a relay path (?path=portrait|landscape)."""
         if token != TOKEN:
             return JSONResponse({"error": "not found"}, status_code=404)
-        return Response(content=FEED_HTML, media_type="text/html")
+        return Response(content=FEED_HTML.replace("__TOKEN__", TOKEN), media_type="text/html")
 
     @app.get("/viewport")
     async def viewport(path: str = "", w: int = 0, h: int = 0, rtc: int = -1, mse: int = -1, st: str = ""):
@@ -182,24 +189,29 @@ def make_app() -> FastAPI:
                     data = {}
             except Exception:  # noqa: BLE001
                 data = {}
-            data[path or "unknown"] = {"w": w, "h": h, "rtc": rtc, "mse": mse,
-                                       "st": (st or "")[:200], "at": _time.time()}
+            key = path if path in ("portrait", "landscape") else "unknown"
+            data[key] = {"w": w, "h": h, "rtc": rtc, "mse": mse,
+                         "st": (st or "")[:200], "at": _time.time()}
             with open(VIEWPORT_FILE, "w", encoding="utf-8") as fh:
                 _json.dump(data, fh)
         except Exception:  # noqa: BLE001
             pass
         return Response(status_code=204)
 
-    @app.post("/whep/{path}/whep")
-    async def whep(path: str, request: Request):
+    @app.post("/whep/{token}/{path}/whep")
+    async def whep(token: str, path: str, request: Request):
+        if token != TOKEN or not _safe(path):
+            return JSONResponse({"error": "not found"}, status_code=404)
         body = await request.body()
         _access(f"WHEP POST path={path} from={request.client.host if request.client else '?'} len={len(body)}")
         status, ctype, data = await asyncio.to_thread(_proxy_whep, path, body)
         return Response(content=data, media_type=ctype, status_code=status,
                         headers={"Access-Control-Allow-Origin": "*"})
 
-    @app.delete("/whep/{path}/whep/{session}")
-    async def whep_close(path: str, session: str):
+    @app.delete("/whep/{token}/{path}/whep/{session}")
+    async def whep_close(token: str, path: str, session: str):
+        if token != TOKEN or not _safe(path):
+            return JSONResponse({"error": "not found"}, status_code=404)
         def do():
             req = urllib.request.Request(f"http://127.0.0.1:8889/{path}/whep/{session}",
                                          method="DELETE")
@@ -222,9 +234,11 @@ def make_app() -> FastAPI:
         except Exception:  # noqa: BLE001
             return Response(content=b"/* hls.js missing */", media_type="text/javascript")
 
-    @app.get("/hls/{path}/{name}")
-    async def hls(path: str, name: str):
-        """HLS fallback for the same feed."""
+    @app.get("/hls/{token}/{path}/{name}")
+    async def hls(token: str, path: str, name: str):
+        """HLS fallback for the same feed - token-gated like every stream path."""
+        if token != TOKEN or not _safe(path) or not _safe(name):
+            return JSONResponse({"error": "not found"}, status_code=404)
         def do():
             url = f"http://127.0.0.1:8888/{path}/{name}"
             try:
@@ -252,15 +266,17 @@ def make_app() -> FastAPI:
 
     @app.get("/assets/{path:path}")
     async def assets(path: str):
-        import asyncio
+        if not _safe(path):  # /assets/../api/... must never reach the upstream API
+            return JSONResponse({"error": "not found"}, status_code=404)
         status, ctype, body = await asyncio.to_thread(_fetch, f"/assets/{path}")
         return Response(content=body, media_type=ctype, status_code=status)
 
     @app.get("/items/{path:path}")
     async def items(path: str):
-        import asyncio
+        if not _safe(path):
+            return JSONResponse({"error": "not found"}, status_code=404)
         status, ctype, body = await asyncio.to_thread(_fetch, f"/items/{path}")
-        return Response(content=body, media_type=ctype, status_code=status)
+        return Response(content=body, media_type=ctype, status_code=404 if status == 404 else status)
 
     @app.get("/solid/{colour}.png")
     async def solid(colour: str):

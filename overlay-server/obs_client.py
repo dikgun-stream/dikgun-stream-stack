@@ -35,6 +35,7 @@ DEFAULT_EVENT_SUBS = (
     1 << 0              # General
     | 1 << 2            # Scenes
     | 1 << 3            # Inputs (InputMuteStateChanged, ...)
+    | 1 << 7            # SceneItems (SceneItemEnableStateChanged)
     | 1 << 6            # Outputs
     | 1 << 16           # InputVolumeMeters
 )

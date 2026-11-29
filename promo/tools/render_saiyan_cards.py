@@ -164,7 +164,8 @@ def frame_outro(i: int, total: int) -> Image.Image:
     pic = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
     d = ImageDraw.Draw(pic)
     lightning(d, rng, 2 if i % 5 else 5, (205, 230, 255), 2)
-    d = ImageDraw.Draw(pic.filter(ImageFilter.GaussianBlur(0.5)))
+    pic = pic.filter(ImageFilter.GaussianBlur(0.5))
+    d = ImageDraw.Draw(pic)
 
     f_big = font(["ariblk.ttf", "arialbd.ttf"], 168)
     f_mid = font(["ariblk.ttf", "arialbd.ttf"], 68)

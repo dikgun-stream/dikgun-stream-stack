@@ -415,7 +415,9 @@ function log(msg, cls='') {
   const t = new Date().toLocaleTimeString('en-US',{hour12:false});
   const div = document.createElement('div');
   div.className='log-line';
-  div.innerHTML = `<span class="t">${t}</span> <span class="${cls}">${msg}</span>`;
+  const ts = document.createElement('span'); ts.className='t'; ts.textContent = t;
+  const body = document.createElement('span'); if (cls) body.className = cls; body.textContent = msg;
+  div.append(ts, body);
   el.appendChild(div); el.scrollTop = el.scrollHeight;
 }
 async function api(path, opts={}) {
@@ -924,7 +926,10 @@ async function loadHints() {
       const row = document.createElement('div');
       row.className = 'src';
       const nm = document.createElement('span');
-      nm.innerHTML = `<b style="color:var(--blue)">${h.user}</b> — ${h.text}`;
+      const b = document.createElement('b');
+      b.style.color = 'var(--blue)';
+      b.textContent = h.user;          // viewer strings as text, never HTML
+      nm.append(b, ' — ' + h.text);
       nm.title = h.text;
       row.appendChild(nm);
       box.appendChild(row);

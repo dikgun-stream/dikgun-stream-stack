@@ -572,6 +572,25 @@ if ($Mode -eq 'stream' -and -not $NoTikTok) {
     # dead Link sources.
     $keepProcs += @('TikTok LIVE Studio', 'cloudflared')
 }
+
+# Games are NEVER "foreign programs": entering stream mode must not close the
+# game you have open. The static list covers the known library; the data file
+# is appended by the launch scripts (Launch-EFT.ps1, Launch-Deadlock.ps1) and
+# can be edited by hand for anything new. Names are Get-Process names (no .exe).
+$GameKeepFile = Join-Path $StateDir 'game-keep.txt'
+$keepGames = @(
+    'EscapeFromTarkov', 'r5apex', 'project8', 'deadlock',
+    'HuntGame', 'RainbowSix', 'HLL_Win64_Shipping', 'REPO',
+    'TheFinals', 'Discovery', 'FortniteClient-Win64-Shipping'
+)
+if (Test-Path $GameKeepFile) {
+    try {
+        $keepGames += (Get-Content $GameKeepFile -ErrorAction Stop |
+            Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })
+    } catch { }
+}
+$keepGames = @($keepGames | Select-Object -Unique)
+$keepProcs += $keepGames
 $keepHandles = @($obsH, $dashH, $chatH, $dockH) | Where-Object { $_ -ne [IntPtr]::Zero }
 if ($Mode -eq 'dev') {
     $keepHandles += @($sbH, $dshH) | Where-Object { $_ -ne [IntPtr]::Zero }
