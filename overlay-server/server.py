@@ -989,26 +989,6 @@ class VisibilityIn(BaseModel):
     visible: bool
 
 
-# ---------------------------------------------------------------------------- pages
-@app.get("/")
-async def dashboard() -> FileResponse:
-    return FileResponse(PUBLIC / "dashboard.html")
-
-
-@app.get("/chatroom")
-async def chatroom() -> FileResponse:
-    """Standalone chat window for a second monitor (not an overlay)."""
-    return FileResponse(PUBLIC / "chatroom.html")
-
-
-@app.get("/overlay/{name}")
-async def overlay(name: str) -> FileResponse:
-    path = PUBLIC / "overlays" / f"{name}.html"
-    if not path.is_file():
-        raise HTTPException(404, f"no overlay named '{name}'")
-    return FileResponse(path)
-
-
 # ------------------------------------------------------------------------- REST api
 class RageTriggerIn(BaseModel):
     action: str = Field(pattern="^(ss|z|ss2|charge|reset|revert|peak)$")
@@ -1085,28 +1065,6 @@ async def rage_config(body: RageConfigIn) -> dict:
     return {"ok": True, "mic": RAGE.mic,
             "floor_db": rage_mod.FLOOR_DB, "full_db": rage_mod.FULL_DB,
             "rise": rage_mod.RISE_PER_SEC, "decay": rage_mod.DECAY_PER_SEC}
-
-
-@app.get("/api/status")
-async def status() -> dict:
-    counts = await HUB.counts()
-    return {
-        "ok": True,
-        "serverTime": time.time(),
-        "overlays": counts,
-        "controls": len(HUB.controls),
-        "obs": {
-            "connected": OBS.connected,
-            "url": OBS.url,
-            "lastError": OBS.last_error,
-        },
-        "twitch": {
-            "enabled": IRC is not None,
-            "channel": IRC.channel if IRC else None,
-            "connected": IRC.connected if IRC else False,
-            "lastError": IRC.last_error if IRC else None,
-        },
-    }
 
 
 async def _all_clips() -> list[dict]:
@@ -1331,63 +1289,6 @@ async def api_clip_highlights(source: str = "all", limit: int = 400) -> dict:
 
 
 
-@app.get("/api/checklists")
-async def get_checklists() -> dict:
-    lists = _checklists()
-    summary = {}
-    for key, items in lists.items():
-        done = sum(1 for i in items if i.get("done"))
-        summary[key] = {"done": done, "total": len(items)}
-    return {"lists": lists, "summary": summary}
-
-
-@app.post("/api/checklists/toggle")
-async def toggle_checklist(body: dict) -> dict:
-    """body: {"list": "startup", "id": "startup-3", "done": true}"""
-    key = str(body.get("list", ""))
-    item_id = str(body.get("id", ""))
-    lists = _checklists()
-    if key not in lists:
-        raise HTTPException(400, f"unknown list '{key}'")
-    for item in lists[key]:
-        if item.get("id") == item_id:
-            item["done"] = bool(body.get("done", not item.get("done")))
-            save_config(CONFIG)
-            return {"ok": True, "list": key, "id": item_id, "done": item["done"]}
-    raise HTTPException(404, f"no item '{item_id}' in '{key}'")
-
-
-@app.post("/api/checklists/reset")
-async def reset_checklist(body: dict) -> dict:
-    """body: {"list": "startup"} - unticks everything for the next session."""
-    key = str(body.get("list", ""))
-    lists = _checklists()
-    if key not in lists:
-        raise HTTPException(400, f"unknown list '{key}'")
-    for item in lists[key]:
-        item["done"] = False
-    save_config(CONFIG)
-    return {"ok": True, "list": key, "count": len(lists[key])}
-
-
-@app.get("/api/config")
-async def get_config() -> dict:
-    return CONFIG
-
-
-@app.put("/api/config")
-async def put_config(body: ConfigIn) -> dict:
-    # Mutate in place: ChatEngine / the IRC hook hold a reference to this dict,
-    # so rebinding the global would leave them pointing at a stale copy.
-    merged = _deep_merge(CONFIG, body.config)
-    CONFIG.clear()
-    CONFIG.update(merged)
-    save_config(CONFIG)
-    for ch in ("alerts", "goals", "labels", "starting-soon", "chat"):
-        await HUB.to_overlays(ch, {"kind": "config", "config": _redact_config(CONFIG)})
-    return {"ok": True, "config": CONFIG}
-
-
 async def _dispatch(etype: str, user: str, amount, message: str, channel: str | None) -> dict:
     """Shared event fan-out used by both the POST and GET entry points."""
     channel = channel or ("chat" if etype == "chat" else "alerts")
@@ -1410,36 +1311,6 @@ async def _dispatch(etype: str, user: str, amount, message: str, channel: str | 
     delivered = await HUB.to_overlays(channel, event)
     await HUB.to_controls({**event, "delivered": delivered})
     return {"ok": True, "channel": channel, "delivered": delivered, "event": event}
-
-
-@app.post("/api/event")
-async def post_event(body: EventIn) -> dict:
-    return await _dispatch(
-        body.type.lower(), body.user, body.amount, body.message, body.channel
-    )
-
-
-@app.get("/api/hook")
-async def get_hook(
-    type: str = "test",
-    user: str = "unknown",
-    amount: str | None = None,
-    message: str = "",
-    channel: str | None = None,
-) -> dict:
-    """
-    GET entry point.
-
-    Exists because Streamer.bot's native `Core -> Network -> Fetch URL` sub-action
-    only supports GET. That lets the follow alert be wired with no C#, no
-    assembly references, and no POST support required.
-
-        /api/hook?type=follow&user=%user%
-    """
-    amt: Any = amount
-    if isinstance(amount, str) and amount.isdigit():
-        amt = int(amount)
-    return await _dispatch(type.lower(), user, amt, message, channel)
 
 
 # ------------------------------------------------------------------------ OBS proxy
@@ -2733,3 +2604,13 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run(app, host="127.0.0.1", port=7475, log_level="info")
+
+# ------------------------------------------------------------------- routers
+# Domain routers live in routers/ and inject this module's namespace, so the
+# moved handlers keep working unchanged. server.py itself keeps the hub,
+# lifespan, OBS proxy, TikTok orchestration and the live/tiktok/rage/deadlock
+# routes (their split is a follow-up pass with the same pattern).
+from routers import pages, control  # noqa: E402
+
+app.include_router(pages.router)
+app.include_router(control.router)

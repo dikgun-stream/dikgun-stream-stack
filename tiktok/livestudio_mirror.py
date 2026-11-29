@@ -215,7 +215,13 @@ def apply_geometry(src_id: str, item: dict, canvas: tuple[int, int]) -> dict:
     x, y = item["pos"]
     cl, ct, cr, cb = item["crop"]
 
-    pv = live_preview_rect() or {"w": int(canvas_w * 0.2), "h": int(canvas_h * 0.2)}
+    pv = live_preview_rect()
+    if not pv:
+        # Never place sources on a guessed canvas silently: that is how a whole
+        # scene ends up mis-scaled with no error anywhere.
+        print(f"  !! WARNING: no LIVE Studio preview canvas found for {canvas_w}x{canvas_h} - "
+              f"geometry is a GUESS (0.2x). Maximise/foreground LIVE Studio and re-run --refit.")
+        pv = {"w": int(canvas_w * 0.2), "h": int(canvas_h * 0.2)}
     pw, ph = pv["w"], pv["h"]
 
     cur = read_source(src_id) or {}
