@@ -4,7 +4,7 @@ What a `git clone` gets you, what it does not, and the order to do things in.
 
 **Short version:** the clone gives you all the *code* — server, overlays, bot,
 deck profile, brand assets, scene builders. It does **not** give you the OBS
-scene collection, the channel config, the detection indexes, or the Discord
+the channel config, the detection indexes, or the Discord
 token. Those are machine-local by design and have to be recreated or restored
 from a backup.
 

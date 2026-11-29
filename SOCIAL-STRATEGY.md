@@ -93,4 +93,4 @@ Ranked by how much time it returns:
 
 ---
 
-*Where this connects to the stack: `SOCIAL-STRATEGY.md` assumes the promo generator (`promo/CHEATSHEET.md`), the auto-clipper (`/api/autoclip/*`), the clips pipeline (`/api/clips/highlights`), the Discord bot, and the brand kit. The two missing pieces before full automation are the 9:16 promo export and the TikTok posting path — both listed in `README.md` open items #4 and #6.*
+*Where this connects to the stack: the promo generator is built - `promo/promo_build.py` (beat-synced kill promo) and `promo/tools/saiyan_promo.py` (shonen cut) - with a synthesised music bed and cards, so 9:16 export ships from the same assets.*

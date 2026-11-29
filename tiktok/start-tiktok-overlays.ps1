@@ -117,8 +117,10 @@ $json = @{ token = $token; url = $url; shimPort = $ShimPort } | ConvertTo-Json
 
 # --------------------------------------------- 4. repoint the LIVE Studio feeds
 Write-Host '  repointing LIVE Studio feed sources ...'
-$feedOut = Join-Path (Split-Path $here -Parent) 'StreamerMode\feed-repoint.log'
-$feedErr = Join-Path (Split-Path $here -Parent) 'StreamerMode\feed-repoint.err.log'
+$feedLogDir = Join-Path $env:LOCALAPPDATA 'StreamerMode'
+New-Item -ItemType Directory -Path $feedLogDir -Force | Out-Null
+$feedOut = Join-Path $feedLogDir 'feed-repoint.log'
+$feedErr = Join-Path $feedLogDir 'feed-repoint.err.log'
 $proc = Start-Process -FilePath $pybin -WorkingDirectory $here `
     -ArgumentList 'livestudio_feed.py' -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput $feedOut -RedirectStandardError $feedErr

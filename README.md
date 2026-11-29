@@ -1,6 +1,6 @@
 # DikGun Stream Stack
 
-Self-hosted streaming stack replacing StreamElements, for Twitch **DikGun** (`141446165`) by default, and YouTube (horizontal + vertical). Windows 11, Python 3.12 / FastAPI, OBS Studio 33 + obs-websocket v5, Aitum Vertical Canvas 1.6.8 + Aitum Multistream 1.0.9. Everything binds `127.0.0.1`; no cloud, no third-party accounts beyond the platforms themselves.
+Self-hosted streaming stack replacing StreamElements, for Twitch **DikGun** (`141446165`) by default, and YouTube (horizontal + vertical). Windows 11, Python 3.12 / FastAPI, OBS Studio 33 + obs-websocket v5, Aitum Vertical Canvas 1.6.7 + Aitum Multistream 1.0.9. Everything binds `127.0.0.1`; no cloud, no third-party accounts beyond the platforms themselves.
 
 > **Status — November 2026.** Snapshot of a working system, not a finished product. See [Known open items](#28-known-open-items-deferred) and [Known duplication & planned consolidation](#29-known-duplication--planned-consolidation).
 
@@ -12,6 +12,7 @@ Self-hosted streaming stack replacing StreamElements, for Twitch **DikGun** (`14
 dikgun-stream/
 ├─ overlay-server/          FastAPI app: REST + WebSocket hub + OBS proxy + chat + scanners
 ├─ streamer-mode/           Desktop automation, Streamer.bot config, deck scripts, detect templates
+├─ tiktok/                 LIVE Studio bridge: relay, public shim, scene clone tools
 ├─ obs-build/               OBS scene generators, vertical/HUD builders, design docs
 ├─ promo/                   Highlight/promo video generator + asset renderers
 ├─ streamdeck/              AJAZZ AKP153E Stream Dock profile + installer
@@ -29,7 +30,7 @@ dikgun-stream/
 
 ## 2. Overlay server
 
-**(a) What it does.** Serves the dashboard, ten overlay pages, the clip player, Deadlock item art and media with HTTP range support; brokers events to browser sources over WebSocket; proxies OBS scene/audio/stream control; runs the chat engine, both chat readers, the scanners' HTTP surface and the auto-clipper.
+**(a) What it does.** Serves the dashboard, eleven overlay pages (including the rage meter), the clip player, Deadlock item art and media with HTTP range support; brokers events to browser sources over WebSocket; proxies OBS scene/audio/stream control; runs the chat engine, both chat readers, the scanners' HTTP surface and the auto-clipper.
 
 **(b) Where.** `overlay-server/server.py` (~2,180 lines, 52 routes), `obs_client.py`, `autoclip.py`, `yt_chat.py`, `chat_engine.py`, `twitch_irc.py`, `input_capture.py`, `clips.py`, the four scanners, `config.json` (gitignored) / `config.example.json`, `public/dashboard.html`, `public/chatroom.html`, `public/overlays/*.html`, `public/assets/scene.css|scene.js`, `public/items/`, `start.bat`.
 
@@ -560,7 +561,7 @@ Also flagged: `duration()` silently returns 0.0 on probe failure (garbage window
 
 ---
 
-## 16. OBS dock layout corruption (Aitum dock stuck at 0,0)
+## 30. OBS dock layout corruption (Aitum dock stuck at 0,0)
 
 **Symptom:** OBS opens with a dock (typically the Aitum Multistream dock) pinned to the
 top-left corner, immovable and impossible to close.
@@ -586,3 +587,27 @@ same size. `DocksLocked=false` in the same section means docks can be dragged.
 **Prevention:** close OBS gracefully. `streamer-mode/Streamer-Mode.ps1` already uses
 `CloseMainWindow()`; never `Stop-Process -Force` on obs64 when you can avoid it.
 In-app equivalent: **View -> Docks -> Reset UI**.
+
+---
+
+## 31. Rage meter (Super Saiyan overlay)
+
+`overlay-server/rage.py` turns the mic level OBS already measures into a rage
+value: 26% starts a gold charge, 58% goes Z-tier, 88% throws lightning, 100%
+transforms ("POWER LEVEL OVER 9,000") and holds for 14s. The overlay lives at
+`/overlay/rage` (add `?layout=portrait`, `?aura=off|subtle|full`, `?sfx=0`);
+the dashboard has a Super Saiyan panel with test buttons; `/api/rage/trigger`
+accepts `ss|z|ss2|charge|reset`. OBS sources `OVL_Rage` / `OVL_Rage_V` are
+added by `overlay-server/tools/add_rage_sources.py`. Sound effects are
+synthesised (`overlay-server/public/sfx/*.wav`) - nothing sampled.
+
+## 32. Saiyan promo generator
+
+`promo/tools/saiyan_promo.py` cuts a shonen-style promo from a folder of YOUR
+footage: motion-ranked moments, beat-punched zooms, impact flashes, a
+synthesised music bed (`make_rage_track.py`) and black-sky cards
+(`render_saiyan_cards.py`). Point it at any clip folder:
+
+```
+python promo/tools/saiyan_promo.py --sources "C:/Users/JR/Videos"     --music promo/assets/rage_track.wav --intro promo/assets/saiyan_intro.mp4     --outro promo/assets/saiyan_outro.mp4 --duration 76 --out promo/assets/saiyan_promo.mp4
+```

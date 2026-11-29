@@ -44,8 +44,15 @@ if (-not (Assert-Elevated)) {
     exit 0
 }
 
-$exe = 'C:\Program Files\TikTok LIVE Studio\1.40.2\TikTok LIVE Studio.exe'
-if (-not (Test-Path $exe)) { throw "not found: $exe" }
+# pick the newest installed version instead of hardcoding one (updates break it)
+$studioRoot = 'C:\Program Files\TikTok LIVE Studio'
+$exe = Get-ChildItem $studioRoot -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+    Sort-Object { [version]$_.Name } -Descending |
+    ForEach-Object { Join-Path $_.FullName 'TikTok LIVE Studio.exe' } |
+    Where-Object { Test-Path $_ } |
+    Select-Object -First 1
+if (-not $exe) { throw "not found under $studioRoot" }
 
 $running = Get-Process -Name 'TikTok LIVE Studio' -ErrorAction SilentlyContinue
 if ($running -and -not $NoRestart) {
@@ -74,9 +81,9 @@ $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Silentl
 if ($busy) { throw "port $Port is already in use (pid $($busy.OwningProcess))" }
 
 Write-Host "  launching with --remote-debugging-port=$Port ..."
+# no --remote-allow-origins=*: that let any local page drive the live controls
 Start-Process -FilePath $exe -ArgumentList @(
-    "--remote-debugging-port=$Port",
-    '--remote-allow-origins=*'
+    "--remote-debugging-port=$Port"
 ) -WorkingDirectory (Split-Path $exe -Parent)
 
 $deadline = (Get-Date).AddSeconds(90)

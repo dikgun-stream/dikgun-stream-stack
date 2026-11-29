@@ -93,7 +93,7 @@ def pick_moments(sources: list[Path], want: int, min_gap: float = 2.5,
     moments.sort(key=lambda m: -m.score)
     picked: list[Moment] = []
     used: dict[Path, int] = {}
-    for pass_cap in (per_source, want):
+    for pass_cap in (per_source, max(per_source, want // max(1, len(sources)))):
         for m in moments:
             if len(picked) >= want:
                 return picked

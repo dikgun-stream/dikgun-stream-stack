@@ -100,7 +100,7 @@ can create `SOURCE_TYPE_BROWSER` sources pointing at our overlay URLs.
 ## Commands
 
 ```powershell
-cd C:\Users\JR\rev\livestudio
+cd C:\Users\JR\Documents\deepseek-harness\default-workspace\dikgun-stream\tiktok
 powershell -File launch-debug.ps1 -Force     # close + relaunch with CDP on 9222
 python probe_cdp.py                          # read-only recon
 ```

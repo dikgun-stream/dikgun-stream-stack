@@ -17,6 +17,7 @@ Protocol summary
 from __future__ import annotations
 
 import asyncio
+import time
 import base64
 import hashlib
 import json
@@ -78,6 +79,7 @@ class OBSClient:
         """Maintain a connection forever. Cancellation-safe."""
         backoff = 2.0
         while True:
+            t0 = time.monotonic()
             try:
                 await self._connect_once()
             except asyncio.CancelledError:
@@ -94,6 +96,8 @@ class OBSClient:
                         fut.set_exception(RuntimeError("OBS disconnected"))
                 self._pending.clear()
 
+            if time.monotonic() - t0 > 60:     # healthy session: forget the bad night
+                backoff = 2.0
             await asyncio.sleep(backoff)
             backoff = min(backoff * 1.6, 15.0)  # gentle ramp, capped
 

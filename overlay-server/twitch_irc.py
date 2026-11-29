@@ -15,6 +15,7 @@ Read-only by design: we never send messages, only PONG and JOIN.
 from __future__ import annotations
 
 import asyncio
+import time
 import logging
 import random
 
@@ -46,9 +47,11 @@ def parse_tags(line: str) -> tuple[dict, str]:
 
 
 def unescape(value: str) -> str:
-    return (value.replace(r"\s", " ")
+    # \\ must come FIRST: replacing \s before \\ mangles a literal
+    # backslash followed by "s" in a display name.
+    return (value.replace(r"\\", "\\")
+                 .replace(r"\s", " ")
                  .replace(r"\:", ";")
-                 .replace(r"\\", "\\")
                  .replace(r"\r", "\r")
                  .replace(r"\n", "\n"))
 
@@ -63,6 +66,7 @@ class TwitchIRC:
     async def run(self) -> None:
         backoff = 3.0
         while True:
+            t0 = time.monotonic()
             try:
                 await self._session()
             except asyncio.CancelledError:
@@ -73,6 +77,8 @@ class TwitchIRC:
             finally:
                 self.connected = False
 
+            if time.monotonic() - t0 > 60:   # healthy session: forget the bad night
+                backoff = 3.0
             await asyncio.sleep(backoff)
             backoff = min(backoff * 1.7, 30.0)
 

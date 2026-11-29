@@ -1,8 +1,9 @@
 # overlay-server dependencies
 #
-# Versions are the ones this build was tested against on Windows 11 / Python
-# 3.12. Pinned loosely (>=) so a fresh install gets something current, but not
-# so open that a major bump silently changes behaviour.
+# Pinned to the exact versions this stack runs on in production (2026-11-29,
+# Windows 11 / Python 3.12). The earlier >= pins drifted a major release past
+# what the scanners were tested against (numpy 2.x, opencv 5.x) - exact pins
+# keep a fresh install identical to the working machine.
 #
 # Not pip-installable, and required for the scanners to work:
 #   * ffmpeg      - must be on PATH (frame extraction, clip excerpts)
@@ -13,16 +14,16 @@
 # and serves overlays without it; the existing laughter index is derived data
 # that a fresh clone does not have either, so rescanning is a recovery step.
 
-fastapi>=0.110
-uvicorn>=0.27
-websockets>=12
-pydantic>=2.5
-pillow>=10
-opencv-python>=4.9
-numpy>=1.26
+fastapi==0.163.2
+uvicorn==0.54.0
+websockets==17.4
+pydantic==2.14.3
+pillow==13.0.0
+opencv-python==5.0.0.93
+numpy==2.5.4
 pytesseract>=0.3.10
 python-dotenv>=1.0
-aiohttp>=3.9
+aiohttp==3.14.5
 
 # Only needed for laughter_scan.py. Large (~500 MB with CUDA stubs); install
 # with `pip install tensorflow` separately if you do not need audio scanning.

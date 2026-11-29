@@ -89,6 +89,13 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     landscape, portrait = GAME_SCENES[args.game]
+    if args.dry_run:
+        print("\n  DRY RUN - nothing will be created or clicked.")
+        print(f"    would: create scene 'TikTok {args.game.title()}' (dual, selected)")
+        print(f"    would: mirror {landscape} (track 0) and {portrait} (track 1)")
+        print(f"    would: camera {'cloned' if args.with_camera else 'skipped (single-access device)'}")
+        print("    would: refit all mirrored sources against the live preview")
+        return 0
     extra = [] if not args.with_camera else []
     if args.with_camera:
         extra.append("--with-camera")

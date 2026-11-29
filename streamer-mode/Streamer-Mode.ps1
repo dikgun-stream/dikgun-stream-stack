@@ -122,8 +122,8 @@ $DOCK_EXE = 'C:\Program Files (x86)\Stream Dock AJAZZ Global\Stream Dock AJAZZ.e
 $SB_EXE = "$env:USERPROFILE\Apps\Streamer.bot\Streamer.bot.exe"
 $DSH_EXE = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\DeepSeek Harness.exe"
 $DASH_URL = 'http://127.0.0.1:7475/'
-# TikTok LIVE Studio integration (see C:\Users\JR\rev\livestudio\README.md)
-$TIKTOK_DIR = 'C:\Users\JR\rev\livestudio'
+# TikTok LIVE Studio integration (see <repo>\tiktok\README.md)
+$TIKTOK_DIR = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'tiktok'
 $LS_EXE = 'C:\Program Files\TikTok LIVE Studio\1.40.2\TikTok LIVE Studio.exe'
 $lsPred = { param($p) $p.ProcessName -eq 'TikTok LIVE Studio' }
 $CHAT_URL = 'http://127.0.0.1:7475/chatroom'

@@ -296,6 +296,28 @@ _INPUT: InputWatcher | None = None
 
 
 
+
+_SECRET_KEY_RE = re.compile(r"(key|token|secret|password)", re.IGNORECASE)
+
+
+def _redact_config(cfg: dict) -> dict:
+    """Config for overlay sockets: blank any secret-looking value.
+
+    Overlay pages are served through the public shim, so they must never receive
+    keys/tokens (e.g. viewers.youtubeApiKey). The local dashboard keeps the full
+    config via /api/config.
+    """
+    out: dict = {}
+    for k, v in cfg.items():
+        if isinstance(k, str) and _SECRET_KEY_RE.search(k) and v:
+            out[k] = ""
+        elif isinstance(v, dict):
+            out[k] = {kk: ("" if (isinstance(kk, str) and _SECRET_KEY_RE.search(kk) and vv) else vv)
+                      for kk, vv in v.items()}
+        else:
+            out[k] = v
+    return out
+
 # ------------------------------------------------------------------- deck keys
 # The Stream Dock's BUILT-IN hotkey action sends Ctrl+Alt+Shift+F1..F12 (plus
 # Ctrl+Alt+Shift+1..2). InputWatcher already polls these keys for the input
@@ -1362,7 +1384,7 @@ async def put_config(body: ConfigIn) -> dict:
     CONFIG.update(merged)
     save_config(CONFIG)
     for ch in ("alerts", "goals", "labels", "starting-soon", "chat"):
-        await HUB.to_overlays(ch, {"kind": "config", "config": CONFIG})
+        await HUB.to_overlays(ch, {"kind": "config", "config": _redact_config(CONFIG)})
     return {"ok": True, "config": CONFIG}
 
 
@@ -1753,7 +1775,7 @@ async def set_topic(body: TopicIn) -> dict:
 # go-live has three more preconditions than it used to: the relay must be up, the
 # read-only shim + tunnel must be up (the overlays and the feed player are served
 # through them), and LIVE Studio's source URLs must point at the current tunnel.
-TIKTOK_DIR = Path(r"C:\Users\JR\rev\livestudio")
+TIKTOK_DIR = Path(__file__).resolve().parent.parent / "tiktok"
 MEDIAMTX_DIR = TIKTOK_DIR / "tools" / "mediamtx"
 MEDIAMTX_EXE = MEDIAMTX_DIR / "mediamtx.exe"
 
@@ -2023,11 +2045,11 @@ async def poll_end() -> dict:
 
 # --------------------------------------------------------------- tiktok (live studio)
 # TikTok goes out through TikTok LIVE Studio (its own encoder), not through OBS:
-# the app is driven over CDP by the scripts in C:/Users/JR/rev/livestudio, and the
+# the app is driven over CDP by the scripts in <repo>/tiktok, and the
 # overlays reach it as Link sources fed by the read-only shim + tunnel.
 import subprocess as _sp
 
-TIKTOK_DIR = Path(r"C:\Users\JR\rev\livestudio")
+TIKTOK_DIR = Path(__file__).resolve().parent.parent / "tiktok"
 TIKTOK_PY = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / "Python312" / "python.exe"
 
 
@@ -2146,7 +2168,7 @@ async def _fanout_config() -> None:
         channels = list(HUB.overlays.keys())
     for ch in channels:
         try:
-            await HUB.to_overlays(ch, {"kind": "config", "config": CONFIG})
+            await HUB.to_overlays(ch, {"kind": "config", "config": _redact_config(CONFIG)})
         except Exception:  # noqa: BLE001
             pass
 
@@ -2427,7 +2449,7 @@ async def overlay_clear(body: ClearIn) -> dict:
     # ignore that message, so also re-push config -- every overlay already knows
     # how to apply it, and for topic an empty text hides the card.
     for ch in channels:
-        await HUB.to_overlays(ch, {"kind": "config", "config": CONFIG})
+        await HUB.to_overlays(ch, {"kind": "config", "config": _redact_config(CONFIG)})
     return {"ok": True, "cleared": channels, "delivered": delivered}
 
 
@@ -2671,7 +2693,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await HUB.add_overlay(ch, ws)
         log.info("overlay connected: %s", ch)
         try:
-            await ws.send_json({"kind": "config", "config": CONFIG})
+            await ws.send_json({"kind": "config", "config": _redact_config(CONFIG)})
             if ch == "rage":
                 await ws.send_json({"kind": "rage", "state": RAGE.snapshot(), "events": []})
             while True:

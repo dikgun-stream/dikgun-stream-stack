@@ -25,6 +25,7 @@ Run:  python public_shim.py --port 7480 --token <secret>
 from __future__ import annotations
 
 import argparse
+import re
 import asyncio
 import os
 import urllib.parse
@@ -300,6 +301,8 @@ def make_app() -> FastAPI:
 
     @app.get("/solid/{colour}")
     async def solid_page(colour: str):
+        if not re.fullmatch(r"[0-9a-fA-F]{6}", colour or ""):
+            return JSONResponse({"error": "bad colour"}, status_code=400)
         html = ("<!doctype html><html><head><meta charset=utf-8>"
                 "<style>html,body{margin:0;padding:0;height:100%;background:#" + colour +
                 ";}</style></head><body></body></html>")

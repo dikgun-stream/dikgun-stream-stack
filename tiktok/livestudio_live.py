@@ -122,7 +122,6 @@ def cmd_start(args) -> int:
         return 0
 
     # the confirm button is the primary one in the panel; try the usual labels
-    before = len(ls.run("return document.querySelectorAll('button').length").get("value") or 0)
     for labels in (("Go LIVE", "Go live"), ("Start Live", "Start live", "Start"), ):
         r = _click_by_text(labels, last=True)
         print(f"  step 2 confirm ({labels[0]}): {json.dumps(r)}")

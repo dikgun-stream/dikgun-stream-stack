@@ -158,7 +158,7 @@ For each row above:
 1. Add a **Browser** source to the scene.
 2. Set width/height to the canvas size (1920x1080 horizontal, 1080x1920 vertical).
 3. Paste the URL. For the vertical copies add `&cb=1` after `?v=1`.
-4. Enable **Shutdown source when not visible** — a looping scene costs a Chromium
+4. Leave **Shutdown source when not visible** unchecked — the overlay must stay alive to catch events mid-scene; it reconnects its WebSocket itself.
    instance while hidden otherwise.
 5. Leave **Control audio via OBS** off; there is no audio in these pages.
 
@@ -224,7 +224,7 @@ so dropping a new recording into a game folder is enough — no rebuild step.
 1. Add a **Browser** source.
 2. Size it to the canvas (1920x1080 or 1080x1920).
 3. URL `http://127.0.0.1:7475/overlay/clips` (vertical adds `?v=1`).
-4. Tick **Shutdown source when not visible** — a video source left running costs
+4. Leave **Shutdown source when not visible** unchecked — a killed source misses the next event; the overlay reconnects its WebSocket itself.
    real CPU and will not be shown anyway.
 
 ### Pointing it somewhere else
