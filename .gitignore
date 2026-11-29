@@ -66,3 +66,6 @@ promo/mark_right.png
 
 # assembled from --songs, regenerated on every run
 promo/_soundtrack.mp4
+tiktok-overlays.json
+viewport_state.json
+shim_access.log

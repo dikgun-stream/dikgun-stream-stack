@@ -36,6 +36,7 @@ from chat_engine import ChatEngine
 from input_capture import InputWatcher
 from autoclip import AutoClipper, DEFAULTS as AUTOCLIP_DEFAULTS
 import yt_chat
+import rage as rage_mod
 from deadlock_hud import (read_scoreboard, find_badge, read_damage, read_items,
                           KILL_THRESHOLD)
 
@@ -177,6 +178,11 @@ HUB = Hub()
 # ----------------------------------------------------------------------------- obs
 OBS = OBSClient(url=CONFIG["obs"]["url"], password=obs_password())
 
+# Super Saiyan rage meter: fed from the same OBS meter events the app already
+# receives, so it needs no audio capture of its own.
+RAGE = rage_mod.RageDetector(mic=str(CONFIG.get("rage", {}).get("mic") or "Mic/Aux"))
+
+
 OBS_EVENTS_TO_FORWARD = {
     "CurrentProgramSceneChanged",
     "StreamStateChanged",
@@ -186,6 +192,14 @@ OBS_EVENTS_TO_FORWARD = {
 
 
 def _on_obs_event(event_type: str, data: dict) -> None:
+    # audio meters drive the rage meter (cheap arithmetic, safe in this callback)
+    if event_type == "InputVolumeMeters":
+        RAGE.feed(data)
+        return
+    if event_type == "InputMuteStateChanged":
+        if (data or {}).get("inputName") == RAGE.mic:
+            RAGE.muted = bool((data or {}).get("inputMuted"))
+        return
     # the auto-clipper needs the saved path to trim the clip it just triggered
     if event_type == "ReplayBufferSaved":
         path = (data or {}).get("savedReplayPath")
@@ -281,7 +295,136 @@ _INPUT_LOOP: asyncio.AbstractEventLoop | None = None
 _INPUT: InputWatcher | None = None
 
 
+
+# ------------------------------------------------------------------- deck keys
+# The Stream Dock's BUILT-IN hotkey action sends Ctrl+Alt+Shift+F1..F12 (plus
+# Ctrl+Alt+Shift+1..2). InputWatcher already polls these keys for the input
+# overlay, so the deck needs no scripts of any kind - which is also what stops
+# the Windows "security warning" the .bat buttons were producing. The map below
+# mirrors Deck-Action.ps1 exactly (same endpoints, same bodies).
+_DECK_COMBO = {"CTRL": False, "ALT": False, "SHIFT": False}
+
+_DECK_ACTIONS: dict[str, str] = {
+    "F1": "golive", "F2": "stop", "F3": "prep", "F4": "streammode",
+    "F5": "panic", "F6": "mic", "F7": "hint", "F8": "dashboard", "F9": "chat",
+    "F10": "tiktok", "F11": "tiktokgo", "F12": "tiktokstop",
+    "1": "devmode", "2": "restore",
+}
+
+_DECK_LAST: dict[str, float] = {}
+
+
+def _deck_fire(action: str) -> None:
+    now = time.time()
+    if now - _DECK_LAST.get(action, 0) < 1.0:
+        return
+    _DECK_LAST[action] = now
+    asyncio.ensure_future(_deck_run(action))
+
+
+async def _deck_run(action: str) -> None:
+    """Execute one deck action - the same HTTP calls Deck-Action.ps1 made."""
+    import aiohttp
+    base = "http://127.0.0.1:7475"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async def post(path: str, body: dict | None = None) -> None:
+                async with session.post(base + path, json=body or {},
+                                        timeout=aiohttp.ClientTimeout(total=15)) as r:
+                    if r.status >= 400:
+                        log.warning("deck %s: %s -> %s", action, path, r.status)
+
+            if action == "golive":
+                await post("/api/live", {"action": "start", "prep": True, "tiktok": True})
+            elif action == "stop":
+                await post("/api/live", {"action": "stop", "prep": False})
+            elif action == "prep":
+                await post("/api/prep")
+            elif action == "panic":
+                await post("/api/panic")
+            elif action == "hint":
+                await post("/api/hints/reveal")
+            elif action == "mic":
+                async with session.get(base + "/api/obs/audio",
+                                       timeout=aiohttp.ClientTimeout(total=15)) as r:
+                    audio = await r.json()
+                mic = next((x for x in audio.get("sources", [])
+                            if x.get("name") == "Mic/Aux"), None)
+                if mic:
+                    await post("/api/obs/audio",
+                               {"source": "Mic/Aux", "muted": not mic.get("muted")})
+            elif action == "tiktok":
+                await post("/api/tiktok/live", {"action": "panel"})
+            elif action == "tiktokgo":
+                await post("/api/tiktok/live", {"action": "start", "confirm": True})
+            elif action == "tiktokstop":
+                await post("/api/tiktok/live", {"action": "stop", "confirm": True})
+            elif action == "dashboard":
+                _deck_open_browser(base + "/", "dashboard")
+            elif action == "chat":
+                _deck_open_browser(base + "/chatroom", "chat")
+            elif action in ("streammode", "devmode", "restore"):
+                _deck_run_streamer_mode(action)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("deck %s failed: %s", action, exc)
+
+
+def _deck_browser() -> str | None:
+    import winreg
+    for key, name in ((r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\brave.exe", "brave.exe"),
+                      (r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe", "chrome.exe"),
+                      (r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe", "msedge.exe")):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                path, _ = winreg.QueryValueEx(k, "")
+                if path and Path(path).is_file():
+                    return path
+        except OSError:
+            continue
+    return None
+
+
+def _deck_open_browser(url: str, name: str) -> None:
+    import os as _os
+    import subprocess as _sp
+    exe = _deck_browser()
+    if not exe:
+        _os.startfile(url)  # noqa: S606 - local URL, deliberate
+        return
+    profile = _os.path.join(_os.environ.get("LOCALAPPDATA", ""), "StreamerMode",
+                            "browser", name)
+    _sp.Popen([exe, f"--user-data-dir={profile}", "--profile-directory=Default",
+               f"--app={url}", "--no-first-run", "--no-default-browser-check"],
+              creationflags=_sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP,
+              stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+
+
+def _deck_run_streamer_mode(action: str) -> None:
+    import subprocess as _sp
+    ps1 = Path(__file__).resolve().parent.parent / "streamer-mode" / "Streamer-Mode.ps1"
+    args = ["pwsh", "-NoProfile", "-WindowStyle", "Hidden",
+            "-ExecutionPolicy", "Bypass", "-File", str(ps1)]
+    if action == "streammode":
+        args += ["-Mode", "stream"]
+    elif action == "devmode":
+        args += ["-Mode", "dev"]
+    else:
+        args += ["-Restore"]
+    _sp.Popen(args, creationflags=_sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP,
+              stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+
+
 def _on_input_change(kind: str, name: str, down: bool) -> None:
+    # deck hotkey combos: fire on the key-down edge while the three modifiers
+    # are held. Modifiers are polled before F-keys/digits, so this sees them
+    # first in the same 60 Hz pass.
+    if name in _DECK_COMBO:
+        _DECK_COMBO[name] = down
+    elif (down and kind == "key" and name in _DECK_ACTIONS
+          and _DECK_COMBO["CTRL"] and _DECK_COMBO["ALT"] and _DECK_COMBO["SHIFT"]):
+        loop = _INPUT_LOOP
+        if loop is not None:
+            loop.call_soon_threadsafe(_deck_fire, _DECK_ACTIONS[name])
     loop, queue = _INPUT_LOOP, _INPUT_QUEUE
     if loop is None or queue is None:
         return
@@ -617,6 +760,8 @@ async def lifespan(app: FastAPI):
     tasks.append(asyncio.create_task(_capture_janitor(), name="capture-janitor"))
     tasks.append(asyncio.create_task(AUTOCLIP.run(), name="autoclip"))
     tasks.append(asyncio.create_task(_yt_chat_loop(), name="yt-chat"))
+    tasks.append(asyncio.create_task(RAGE.run(HUB), name="rage"))
+    tasks.append(asyncio.create_task(_rage_mute_watch(), name="rage-mute"))
     # probe clip durations once in the background; the player works without them
     try:
         clip_lib.start_duration_fill(CLIPS_ROOT, CLIPS_CACHE)
@@ -789,6 +934,11 @@ _ASSETS_DIR = PUBLIC / "assets"
 _ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="assets")
 
+# Synthesised Super Saiyan sfx (generated by tools/make_rage_sfx.py).
+_SFX_DIR = PUBLIC / "sfx"
+_SFX_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/sfx", StaticFiles(directory=str(_SFX_DIR)), name="sfx")
+
 
 # --------------------------------------------------------------------------- models
 class EventIn(BaseModel):
@@ -838,6 +988,83 @@ async def overlay(name: str) -> FileResponse:
 
 
 # ------------------------------------------------------------------------- REST api
+class RageTriggerIn(BaseModel):
+    action: str = Field(pattern="^(ss|z|ss2|charge|reset|revert|peak)$")
+
+
+class RageConfigIn(BaseModel):
+    mic: str | None = None
+    floor_db: float | None = None
+    full_db: float | None = None
+    rise: float | None = None
+    decay: float | None = None
+
+
+@app.get("/api/rage")
+async def rage_state() -> dict:
+    return {"ok": True, "state": RAGE.snapshot(),
+            "inputs": sorted(RAGE.seen_inputs)}
+
+
+@app.post("/api/rage/trigger")
+async def rage_trigger(body: RageTriggerIn) -> dict:
+    state = RAGE.trigger(body.action)
+    payload = {"kind": "rage", "state": state, "events": RAGE.events[-2:]}
+    await HUB.to_overlays("rage", payload)
+    await HUB.to_controls(payload)
+    return {"ok": True, "state": state}
+
+
+class RageSimIn(BaseModel):
+    db: float = -6.0
+    seconds: float = 2.0
+
+
+async def _rage_mute_watch() -> None:
+    """Poll the picked mic's mute state so the dashboard can warn about it."""
+    while True:
+        try:
+            if OBS.connected:
+                r = await OBS.request("GetInputMute", {"inputName": RAGE.mic})
+                RAGE.muted = bool(r.get("inputMuted"))
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(5.0)
+
+
+async def _rage_simulate(db: float, seconds: float) -> None:
+    end = time.time() + max(0.2, min(20.0, seconds))
+    while time.time() < end:
+        RAGE.feed({"inputs": [{"inputName": RAGE.mic, "inputVolumeDb": float(db),
+                               "inputLevelsMul": [[1.0, 1.0]]}]})
+        await asyncio.sleep(0.033)
+
+
+@app.post("/api/rage/simulate")
+async def rage_simulate(body: RageSimIn) -> dict:
+    """Pretend the mic is at `db` for `seconds` - lets the effect be tested
+    end-to-end (detector -> websocket -> overlay) without any real audio."""
+    asyncio.ensure_future(_rage_simulate(body.db, body.seconds))
+    return {"ok": True, "db": body.db, "seconds": body.seconds}
+
+
+@app.post("/api/rage/config")
+async def rage_config(body: RageConfigIn) -> dict:
+    if body.mic:
+        RAGE.mic = body.mic
+    if body.floor_db is not None:
+        rage_mod.FLOOR_DB = float(body.floor_db)
+    if body.full_db is not None:
+        rage_mod.FULL_DB = float(body.full_db)
+    if body.rise is not None:
+        rage_mod.RISE_PER_SEC = float(body.rise)
+    if body.decay is not None:
+        rage_mod.DECAY_PER_SEC = float(body.decay)
+    return {"ok": True, "mic": RAGE.mic,
+            "floor_db": rage_mod.FLOOR_DB, "full_db": rage_mod.FULL_DB,
+            "rise": rage_mod.RISE_PER_SEC, "decay": rage_mod.DECAY_PER_SEC}
+
+
 @app.get("/api/status")
 async def status() -> dict:
     counts = await HUB.counts()
@@ -2445,6 +2672,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
         log.info("overlay connected: %s", ch)
         try:
             await ws.send_json({"kind": "config", "config": CONFIG})
+            if ch == "rage":
+                await ws.send_json({"kind": "rage", "state": RAGE.snapshot(), "events": []})
             while True:
                 # overlays can send acks/pings; we mostly ignore them
                 await ws.receive_text()

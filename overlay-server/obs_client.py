@@ -27,12 +27,16 @@ import websockets
 
 log = logging.getLogger("obs")
 
-# bitmask of event categories we want pushed: general, config, scenes, inputs, outputs, ...
+# bitmask of event categories we want pushed (obs-websocket v5 subscription bits):
+#   1<<0 General   1<<2 Scenes   1<<3 Inputs   1<<6 Outputs
+#   1<<16 InputVolumeMeters  <- HIGH VOLUME, and the rage meter depends on it
+# (bit 8 is MediaInputs, not meters - subscribing there gets you nothing)
 DEFAULT_EVENT_SUBS = (
-    1 << 0   # General
-    | 1 << 3  # Scenes
-    | 1 << 6  # Outputs
-    | 1 << 8  # InputVolumeMeters (unused yet, harmless)
+    1 << 0              # General
+    | 1 << 2            # Scenes
+    | 1 << 3            # Inputs (InputMuteStateChanged, ...)
+    | 1 << 6            # Outputs
+    | 1 << 16           # InputVolumeMeters
 )
 
 

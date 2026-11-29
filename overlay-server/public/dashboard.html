@@ -281,6 +281,30 @@
         </div>
 
         <div class="panel" style="margin-top:18px">
+          <h2>Super Saiyan</h2>
+          <div class="row">
+            <button id="sgCharge">Charge up</button>
+            <button id="sgZ">Z tier</button>
+            <button id="sgSS2">SS2 burst</button>
+            <button id="sgSim">Simulated yell (2s)</button>
+            <button class="primary" id="sgSS">Super Saiyan</button>
+            <button class="danger" id="sgDown">Power down</button>
+          </div>
+          <div class="hint" id="sgStatus" style="min-height:20px">mic — · rage 0% · power 4,000</div>
+          <div style="height:10px;background:#00000055;border:1px solid #ffd44755;border-radius:6px;overflow:hidden;margin-bottom:8px">
+            <div id="sgBar" style="height:100%;width:0%;background:linear-gradient(90deg,#ff6a00,#ffd447,#fff6c2);transition:width .1s"></div>
+          </div>
+          <div class="hint">Yell into the mic OBS listens to (<b>Mic/Aux</b>) to build rage: 26% starts charging,
+            58% is gold, 88% throws lightning, 100% transforms and holds for 14s. If nothing moves, unmute
+            <b>Mic/Aux</b> in OBS — the meter comes from OBS's own level events.</div>
+          <div class="row">
+            <a class="hint" href="/overlay/rage" target="_blank">overlay: landscape</a>
+            <a class="hint" href="/overlay/rage?layout=portrait" target="_blank">portrait</a>
+            <a class="hint" href="/overlay/rage?demo=1" target="_blank">preview (demo loop)</a>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:18px">
           <h2>Hint jar</h2>
           <div id="hintList" class="srcs" style="max-height:200px"></div>
           <div class="row" style="margin-top:10px">
@@ -857,6 +881,32 @@ $('lcTtArm').onclick = () => liveControl('tarm');
 $('lcTtGo').onclick = () => liveControl('tgo');
 $('lcTtStop').onclick = () => liveControl('tstop');
 
+// --------------------------------------------------------------- super saiyan
+const rageHit = (action) => api('/api/rage/trigger', {method:'POST', body: JSON.stringify({action})})
+  .then(r => renderRage(r.state))
+  .catch(e => log(`rage ${action}: ${e.message}`, 'err'));
+$('sgCharge').onclick = () => rageHit('charge');
+$('sgZ').onclick = () => rageHit('z');
+$('sgSS2').onclick = () => rageHit('ss2');
+$('sgSS').onclick = () => rageHit('ss');
+$('sgDown').onclick = () => rageHit('reset');
+$('sgSim').onclick = () => api('/api/rage/simulate', {method:'POST',
+  body: JSON.stringify({db: -6, seconds: 2})})
+  .then(() => log('rage: simulated yell (-6 dB, 2s)', 'info'))
+  .catch(e => log(`simulate: ${e.message}`, 'err'));
+
+function renderRage(st) {
+  if (!st) return;
+  const muted = st.micMuted === true ? ' (MUTED in OBS)' : '';
+  const lvl = (st.db > -90) ? `${st.db.toFixed(0)} dB` : 'silent';
+  $('sgStatus').textContent =
+    `mic ${st.mic || '—'}${muted} · ${lvl} · rage ${(st.rage || 0).toFixed(0)}% · ` +
+    `power ${(st.power || 0).toLocaleString('en-US')}${st.super ? ' · SUPER SAIYAN' : ''}`;
+  $('sgBar').style.width = Math.min(100, st.rage || 0) + '%';
+}
+api('/api/rage').then(d => renderRage(d.state)).catch(() => {});
+
+
 $('panicBtn').onclick = async () => {
   try {
     const r = await api('/api/panic', {method:'POST'});
@@ -955,6 +1005,8 @@ function connectWs() {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.kind === 'event') {
       log(`⇢ ${m.type} ${m.user} → ${m.delivered} overlay(s)`, m.delivered ? 'ok' : 'err');
+    } else if (m.kind === 'rage') {
+      renderRage(m.state);
     } else if (m.kind === 'obs_event') {
       if (m.event === 'CurrentProgramSceneChanged') log(`OBS scene → ${m.data.sceneName}`, 'info');
       if (m.event === 'StreamStateChanged') log(`OBS stream → ${m.data.outputState}`, 'info');

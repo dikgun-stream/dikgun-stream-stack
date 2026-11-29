@@ -88,12 +88,22 @@ def icon(path: Path, label: str, sub: str, colour) -> None:
     img.save(path, "PNG")
 
 
-def hotkey_action(vk: int) -> dict:
+def hotkey_action(vk: int, ctrl: bool = False, shift: bool = False, alt: bool = False) -> dict:
+    # Modifier encoding copied from the StreamDock app's own exported profiles:
+    # boolean Key* flags with KeyModifiers left at its 65536 sentinel.
     return {"Coalesce": True, "Hotkeys": [{
-        "KeyCmd": False, "KeyCtrl": False, "KeyModifiers": 65536, "KeyOption": False,
-        "KeyShift": False, "NativeCode": -1, "QTKeyCode": -1,
+        "KeyCmd": False, "KeyCtrl": ctrl, "KeyModifiers": 65536, "KeyOption": alt,
+        "KeyShift": shift, "NativeCode": -1, "QTKeyCode": -1,
         "RKeyCmd": False, "RKeyCtrl": False, "RKeyOption": False, "RKeyShift": False,
         "VKeyCode": vk}]}
+
+VK_F1 = 0x70
+VK_1 = 0x31
+
+
+def combo(vk: int) -> dict:
+    """Ctrl+Alt+Shift+key - what the overlay server's deck bridge listens for."""
+    return hotkey_action(vk, ctrl=True, shift=True, alt=True)
 
 
 def act(name: str, uuid_str: str, image: str, settings: dict, states: int = 1) -> dict:
@@ -125,28 +135,30 @@ SCENE_LABELS = {
 }
 
 # page 1 (PRIMARY): the buttons you press every session.
-# The scripts are the .bat wrappers - the carrier that has always worked.
+# These are the dock's BUILT-IN hotkey action (Ctrl+Alt+Shift+F1..F12) - no
+# scripts, no .bat, no Windows security prompts. The overlay server's input
+# watcher polls these keys and runs the same actions Deck-Action.ps1 used to.
 PRIMARY = [
-    ("GO\nLIVE",     "all+tt",   RED,    rf"{DECK}\go-live.bat"),
-    ("STOP",         "live",     RED,    rf"{DECK}\stop-live.bat"),
-    ("PREP",         "pipeline", VIOLET, rf"{DECK}\prep.bat"),
-    ("STREAM\nMODE", "clean",    VIOLET, rf"{DECK}\stream-mode.bat"),
-    ("PANIC",        "mic+brb",  RED,    rf"{DECK}\panic.bat"),
-    ("MIC",          "toggle",   AMBER,  rf"{DECK}\mic-toggle.bat"),
-    ("HINT",         "reveal",   GREEN,  rf"{DECK}\hint.bat"),
-    ("DASH",         "open",     BLUE,   rf"{DECK}\dashboard.bat"),
-    ("CHAT",         "open",     BLUE,   rf"{DECK}\chat.bat"),
+    ("GO\nLIVE",     "all+tt",   RED,    VK_F1 + 0),
+    ("STOP",         "live",     RED,    VK_F1 + 1),
+    ("PREP",         "pipeline", VIOLET, VK_F1 + 2),
+    ("STREAM\nMODE", "clean",    VIOLET, VK_F1 + 3),
+    ("PANIC",        "mic+brb",  RED,    VK_F1 + 4),
+    ("MIC",          "toggle",   AMBER,  VK_F1 + 5),
+    ("HINT",         "reveal",   GREEN,  VK_F1 + 6),
+    ("DASH",         "open",     BLUE,   VK_F1 + 7),
+    ("CHAT",         "open",     BLUE,   VK_F1 + 8),
     # TikTok delivery: PREP brings up the relay + tunnel + LIVE Studio feeds
     # without going live; TIKTOK arms the pre-live panel; TIKTOK GO broadcasts.
-    ("TIKTOK",       "arm",      BLUE,   rf"{DECK}\tiktok.bat"),
-    ("TIKTOK\nGO",   "broadcast", RED,   rf"{DECK}\tiktok-go.bat"),
-    ("TIKTOK\nSTOP", "end",      RED,    rf"{DECK}\tiktok-stop.bat"),
+    ("TIKTOK",       "arm",      BLUE,   VK_F1 + 9),
+    ("TIKTOK\nGO",   "broadcast", RED,   VK_F1 + 10),
+    ("TIKTOK\nSTOP", "end",      RED,    VK_F1 + 11),
 ]
 
-# page 2 leftovers
+# page 2 leftovers - also hotkeys now (Ctrl+Alt+Shift+1 and +2)
 EXTRAS = [
-    ("DEV\nMODE",    "tiled",    VIOLET, rf"{DECK}\dev-mode.bat"),
-    ("RESTORE",      "desktop",  PINK,   rf"{DECK}\restore.bat"),
+    ("DEV\nMODE",    "tiled",    VIOLET, VK_1 + 0),
+    ("RESTORE",      "desktop",  PINK,   VK_1 + 1),
 ]
 
 
@@ -158,10 +170,10 @@ def build_page1(images: Path, page_id: str, page2_id: str) -> dict:
         icon(images / img, label, sub, colour)
         actions[key] = act(label.replace("\n", " "), uuid_str, img, settings, states)
 
-    for i, (label, sub, colour, script) in enumerate(PRIMARY):
+    for i, (label, sub, colour, vk) in enumerate(PRIMARY):
         r, c = divmod(i, 3)
         place(f"admin_{i}.png", label, sub, colour,
-              "com.hotspot.streamdock.system.open", {"path": script}, f"{r},{c}")
+              "com.hotspot.streamdock.system.hotkey", combo(vk), f"{r},{c}")
 
     # LIVE / REC / CLIP close out row 4
     place("obs_stream.png", "LIVE", "toggle", RED, "com.gabilan.obs.studio.action3", {}, "4,0", 2)
@@ -201,9 +213,9 @@ def build_page2(images: Path) -> dict:
     place("obs_prev.png", "PREV", "scene", BLUE, "com.gabilan.obs.studio.action23", {}, "3,2", 2)
     place("obs_stats.png", "STATS", "obs", VIOLET, "com.gabilan.obs.studio.action34", {}, "4,0", 2)
     place("admin_12.png", "DEV\nMODE", "tiled", VIOLET,
-          "com.hotspot.streamdock.system.open", {"path": EXTRAS[0][3]}, "4,1")
+          "com.hotspot.streamdock.system.hotkey", combo(EXTRAS[0][3]), "4,1")
     place("admin_13.png", "RESTORE", "desktop", PINK,
-          "com.hotspot.streamdock.system.open", {"path": EXTRAS[1][3]}, "4,2")
+          "com.hotspot.streamdock.system.hotkey", combo(EXTRAS[1][3]), "4,2")
 
     icon(images / "page_ind.png", "2/2", "", BLUE)
     actions["5,0"] = act("2/2", "com.hotspot.streamdock.page.indicator", "page_ind.png", {})
