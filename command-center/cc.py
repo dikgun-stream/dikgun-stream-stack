@@ -241,6 +241,7 @@ class GoLiveBody(BaseModel):
     twitch: dict | None = None          # {"h": bool, "v": bool}
     youtube: dict | None = None         # {"h": bool, "v": bool}
     tiktok: bool = False                # LIVE Studio is vertical-only
+    dry_run: bool = False               # resolve + report, start nothing
     # legacy aliases
     twitch_b: bool = False
     youtube_b: bool = False
@@ -249,11 +250,47 @@ class GoLiveBody(BaseModel):
 
 
 OUTPUT_ALIASES = {
-    # service + orientation -> candidate output names, first match wins
-    ("twitch", "h"): ["Twitch", "twitch"],
+    # service + orientation -> candidate OBS websocket output names
+    ("twitch", "h"): ["simple_stream", "Twitch", "twitch"],
     ("youtube", "h"): ["YouTube", "youtube"],
     ("youtube", "v"): ["YouTube V", "YouTube Vertical", "YouTube - RTMPS", "YouTubeV"],
 }
+
+# Aitum plugin outputs (multistream / vertical canvas) are NOT obs-websocket
+# outputs: they cannot be started over the websocket. They ride the main stream
+# when their "enabled" flag is set, so the dashboard reports them instead.
+import os as _os
+
+
+def plugin_output_state(name: str) -> dict:
+    apd = _os.environ["APPDATA"]
+    for cfg in (f"{apd}/obs-studio/plugin_config/aitum-multistream/config.json",
+                f"{apd}/obs-studio/plugin_config/vertical-canvas/config.json"):
+        try:
+            j = json.loads(open(cfg, encoding="utf-8-sig").read())
+        except Exception:
+            continue
+        for prof in (j.get("profiles") or []):
+            for o in (prof.get("outputs") or []):
+                if o.get("name") == name:
+                    if "enabled" not in o or o.get("enabled") is None:
+                        return {"plugin": True, "name": name, "enabled": None,
+                                "target": f"{o.get('stream_server')}/{o.get('stream_key')}",
+                                "note": "Aitum output - toggled in the plugin panel, starts with the main stream"}
+                    return {"plugin": True, "name": name, "enabled": bool(o.get("enabled")),
+                            "target": f"{o.get('stream_server')}/{o.get('stream_key')}",
+                            "note": "Aitum output - starts with the main OBS stream"}
+        for cv in (j.get("canvas") or []):
+            for o in (cv.get("stream_outputs") or []):
+                if o.get("name") == name:
+                    if "enabled" not in o or o.get("enabled") is None:
+                        return {"plugin": True, "name": name, "enabled": None,
+                                "target": f"{o.get('stream_server')}/{o.get('stream_key')}",
+                                "note": "Aitum output - toggled in the plugin panel, starts with the main stream"}
+                    return {"plugin": True, "name": name, "enabled": bool(o.get("enabled")),
+                            "target": f"{o.get('stream_server')}/{o.get('stream_key')}",
+                            "note": "Aitum output - starts with the main OBS stream"}
+    return {"plugin": False}
 
 
 async def find_output(service: str, orientation: str) -> str | None:
@@ -371,13 +408,31 @@ async def unified_golive(b: GoLiveBody):
                 GOLIVE_STATE["steps"][-1].update({"state": "error", "detail": str(exc)[:120]})
 
         async def start_output(service: str, orientation: str):
+            # 1. Aitum plugin outputs ride the main stream - report, don't start
+            pname = {"youtube": {"h": "YouTube Output", "v": "Youtube Vertical"}}                 .get(service, {}).get(orientation)
+            if pname:
+                st = plugin_output_state(pname)
+                if st.get("plugin"):
+                    return {"ok": True, "output": pname, "managed_by": "Aitum plugin",
+                            "enabled": st.get("enabled"), "detail": st.get("note", "")}
+            # 2. obs-websocket outputs. OBS 33 in Simple mode may not list
+            # "simple_stream" until the first start - attempt the alias anyway.
             out = await find_output(service, orientation)
             if not out:
+                alias0 = OUTPUT_ALIASES.get((service, orientation), [""])[0]
+                if alias0 == "simple_stream":
+                    if b.dry_run:
+                        return {"ok": True, "output": alias0,
+                                "note": "not in GetOutputList yet - attempted at real go-live"}
+                    r = await obs_request("StartStream", {"outputName": alias0})
+                    return {"ok": r.get("ok"), "output": alias0, "detail": r}
                 return {"ok": False, "error": f"no OBS output for {service} {orientation.upper()}"}
+            if b.dry_run:
+                return {"ok": True, "output": out, "dry_run": True}
             r = await obs_request("StartStream", {"outputName": out})
             return {"ok": r.get("ok"), "output": out, "detail": r}
 
-        if b.obs_scene:
+        if b.obs_scene and not b.dry_run:
             await step(f"OBS scene -> {b.obs_scene}", lambda: obs_request("SetCurrentProgramScene", {"sceneName": b.obs_scene}))
 
         twitch = b.twitch or ({"h": bool(b.twitch_b), "v": False})
@@ -396,8 +451,12 @@ async def unified_golive(b: GoLiveBody):
                 return {"ok": r.get("value") == "ok"}
             await step(f"TikTok scene -> {b.tl_scene}", lambda: asyncio.to_thread(tlswitch))
         if b.tiktok:
-            await step("TikTok pre-live panel", lambda: asyncio.to_thread(tl_live.prepare, b.title or ""))
-            await step("TikTok GO LIVE", lambda: asyncio.to_thread(tl_live.start))
+            if b.dry_run:
+                await step("TikTok GO LIVE (dry-run)", lambda: {"ok": True, "dry_run": True,
+                           "note": "would open the pre-live panel and click GO LIVE"})
+            else:
+                await step("TikTok pre-live panel", lambda: asyncio.to_thread(tl_live.prepare, b.title or ""))
+                await step("TikTok GO LIVE", lambda: asyncio.to_thread(tl_live.start))
         GOLIVE_STATE["running"] = False
 
     asyncio.create_task(run())
