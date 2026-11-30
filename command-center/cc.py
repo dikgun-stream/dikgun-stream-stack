@@ -492,6 +492,107 @@ async def tunnel_refresh():
     return JSONResponse(tl_keeper.refresh_tunnel())
 
 
+# --------------------------------------------------------------------- filters
+# OBS: color_filter_v2 ("RT Gamma" convention from obs-build/tarkov_brightness.py:
+# gamma is the tool that keeps black at 0; additive brightness washes).
+OBS_FILTER = "RT Gamma"
+OBS_COLOR_KEYS = {"gamma", "brightness", "contrast", "saturation"}
+
+
+def _obs_filter_settings(r: dict) -> dict:
+    st = r.get("filterSettings") or {}
+    return {k: float(st.get(k, 0.0)) for k in OBS_COLOR_KEYS}
+
+
+@app.get("/api/obs/game-sources")
+async def obs_game_sources():
+    """Game-capture inputs across the program (the gamma targets)."""
+    lst = await obs_request("GetInputList")
+    out = [i.get("inputName") for i in lst.get("inputs", [])
+           if i.get("inputKind") == "game_capture"]
+    return JSONResponse({"ok": True, "sources": out})
+
+
+@app.get("/api/obs/filters")
+async def obs_filters(source: str = ""):
+    """The colour filter values on one OBS source."""
+    if not source:
+        return JSONResponse({"ok": False, "error": "?source= required"})
+    lst = await obs_request("GetSourceFilterList", {"sourceName": source})
+    for f in lst.get("filters", []):
+        if f.get("filterName") == OBS_FILTER:
+            det = await obs_request("GetSourceFilter", {"sourceName": source, "filterName": OBS_FILTER})
+            return JSONResponse({"ok": True, "source": source, "settings": _obs_filter_settings(det)})
+    return JSONResponse({"ok": True, "source": source, "settings": None, "note": "no RT Gamma filter yet"})
+
+
+@app.post("/api/obs/filters/set")
+async def obs_filters_set(b: dict):
+    """Create/update the RT Gamma color filter on one OBS source."""
+    source = str(b.get("source", ""))
+    if not source:
+        return JSONResponse({"ok": False, "error": "source required"})
+    vals = {k: float(b.get(k, 0.0)) for k in OBS_COLOR_KEYS if k in b}
+    lst = await obs_request("GetSourceFilterList", {"sourceName": source})
+    if not any(f.get("filterName") == OBS_FILTER for f in lst.get("filters", [])):
+        r = await obs_request("CreateSourceFilter", {"sourceName": source, "filterName": OBS_FILTER,
+                                                     "filterKind": "color_filter_v2", "filterSettings": vals})
+        if not r.get("ok"):
+            return JSONResponse({"ok": False, "error": f"create failed: {r.get('error')}"})
+    r = await obs_request("SetSourceFilterSettings", {"sourceName": source, "filterName": OBS_FILTER,
+                                                      "filterSettings": vals})
+    return JSONResponse({"ok": r.get("ok"), "source": source, "settings": vals})
+
+
+@app.post("/api/tl/gamma")
+async def tl_gamma(b: dict):
+    """Apply the colour-adjust filter to game captures.
+
+    scene omitted: every cloned TL scene (probed live - the store file lags).
+    scene given: just that scene."""
+    vals = {"gamma": float(b.get("gamma", 0.35)), "brightness": float(b.get("brightness", 0.0)),
+            "contrast": float(b.get("contrast", 0.0)), "saturation": float(b.get("saturation", 1.0))}
+    scene = str(b.get("scene", ""))
+
+    def run():
+        import json as _json
+        import os as _os
+        import time as _time
+        import livestudio_apply_gamma as g
+        store = _os.path.join(_os.environ["APPDATA"], "TikTok LIVE Studio", "TTStore", "services.json")
+        try:
+            entries = _json.loads(open(store, encoding="utf-8-sig").read())["SourceService"]["state"]["scenes"]
+        except Exception:
+            entries = []
+        presets = {"Screen + Camera", "Full camera", "Blank",
+                   "Screen + Camera (4:3)", "Wide camera", "Screen + Dual camera"}
+        added = skipped = scenes_hit = 0
+        seen = set()
+        for sc in entries:
+            name = str(sc.get("name"))
+            if name in presets or str(sc.get("id")) in seen:
+                continue
+            if scene and name != scene:
+                continue
+            r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({_json.dumps(str(sc['id']))}); return 'ok'; }}"
+                       f"catch(e){{ return String(e); }}")
+            if str(r.get("value")) != "ok":
+                continue
+            seen.add(str(sc.get("id")))
+            _time.sleep(0.9)
+            a, s2 = g.apply_to_current("game", vals, remove=False)
+            added += a
+            skipped += s2
+            scenes_hit += 1
+        return {"added": added, "skipped": skipped, "scenes": scenes_hit}
+    try:
+        res = await asyncio.to_thread(run)
+        return JSONResponse({"ok": True, **res, "settings": vals,
+                             "note": "TL saturation is a MULTIPLIER (1.0 = unchanged)"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
 DECK_KEY = "dikgun-deck-2f8c"
 
 

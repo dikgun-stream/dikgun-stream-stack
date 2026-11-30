@@ -89,6 +89,24 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div><button onclick="api('stack/start',{})">⚡ Start whole stack (overlay+relay+shim+tunnel)</button></div>
   </section>
 
+  <section class="card">
+    <h2>Picture / Gamma</h2>
+    <div class="row"><span>OBS game source</span>
+      <select id="pic-src" style="width:55%"></select>
+      <button onclick="loadFilters()">load</button></div>
+    <div class="row"><span>OBS gamma</span><input type="range" id="fg" min="0" max="1" step="0.05" value="0.35" oninput="sel('#fg-v').textContent=this.value"><span id="fg-v">0.35</span></div>
+    <div class="row"><span>OBS contrast</span><input type="range" id="fc" min="-0.5" max="0.5" step="0.02" value="0.06" oninput="sel('#fc-v').textContent=this.value"><span id="fc-v">0.06</span></div>
+    <div class="row"><span>OBS saturation</span><input type="range" id="fs" min="-1" max="1" step="0.05" value="0.10" oninput="sel('#fs-v').textContent=this.value"><span id="fs-v">0.10</span></div>
+    <div class="row"><span>OBS brightness</span><input type="range" id="fb" min="-1" max="1" step="0.02" value="0" oninput="sel('#fb-v').textContent=this.value"><span id="fb-v">0</span></div>
+    <div class="row"><span>TikTok gamma (0-5)</span><input type="range" id="ftg" min="0" max="5" step="0.1" value="1.5" oninput="sel('#ftg-v').textContent=this.value"><span id="ftg-v">1.5</span></div>
+    <div class="row"><span>TikTok sat boost %</span><input type="range" id="fts" min="0" max="50" step="5" value="10" oninput="sel('#fts-v').textContent=this.value"><span id="fts-v">10</span></div>
+    <div>
+      <button onclick="setObsFilter()">Apply to OBS</button>
+      <button onclick="setTlGamma()">Apply to TikTok</button>
+      <button onclick="setObsFilter();setTlGamma()">Apply BOTH</button>
+    </div>
+  </section>
+
   <section class="card big">
     <h2>GO LIVE</h2>
     <div class="grid2">
@@ -201,6 +219,35 @@ async function stopAll(){
   const j=await (await fetch('/api/golive/stop-all',{method:'POST'})).json();
   logLine('stopped: '+JSON.stringify(j).slice(0,220));
   refresh();
+}
+async function loadFilters(){
+  try{
+    const r=await fetch('/api/obs/game-sources'); const j=await r.json();
+    const selb=el('pic-src');
+    selb.innerHTML=(j.sources||[]).map(n=>`<option>${n}</option>`).join('');
+    if((j.sources||[]).length){ selb.value=j.sources[0]; }
+    if(!(j.sources||[]).length){ logLine('no game sources in the current OBS scene'); return; }
+    const f=await (await fetch('/api/obs/filters?source='+encodeURIComponent(selb.value))).json();
+    if(f.settings){
+      el('fg').value=f.settings.gamma; sel('#fg-v').textContent=f.settings.gamma;
+      el('fc').value=f.settings.contrast; sel('#fc-v').textContent=f.settings.contrast;
+      el('fs').value=f.settings.saturation; sel('#fs-v').textContent=f.settings.saturation;
+      el('fb').value=f.settings.brightness; sel('#fb-v').textContent=f.settings.brightness;
+    }
+  }catch(e){ logLine('loadFilters: '+e); }
+}
+async function setObsFilter(){
+  const body={source:sel('#pic-src').value, gamma:parseFloat(el('fg').value),
+    contrast:parseFloat(el('fc').value), saturation:parseFloat(el('fs').value), brightness:parseFloat(el('fb').value)};
+  logLine('OBS filter → '+JSON.stringify(body));
+  const r=await fetch('/api/obs/filters/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  logLine('OBS filter result: '+JSON.stringify(await r.json()).slice(0,160));
+}
+async function setTlGamma(){
+  const body={gamma:parseFloat(el('ftg').value), saturation:1+parseFloat(el('fts').value)/100};
+  logLine('TL filter → '+JSON.stringify(body)+' (sat multiplier)');
+  const r=await fetch('/api/tl/gamma',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  logLine('TL filter result: '+JSON.stringify(await r.json()).slice(0,160));
 }
 refresh(); setInterval(refresh,2500);
 </script>
