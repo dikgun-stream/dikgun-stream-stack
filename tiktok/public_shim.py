@@ -42,7 +42,11 @@ PAGES = {
     "starting-soon", "brb", "ending",
 }
 # channels an overlay page is allowed to subscribe to
-CHANNELS = {"alerts", "chat", "topic", "counters", "scenes", "deadlock"}
+# every data channel a page subscribes to must be listed, or the page loads
+# through the tunnel but its socket is refused and the overlay stays blank.
+# "input" was missing, so TikTok never received a keypress.
+CHANNELS = {"alerts", "chat", "topic", "goals", "input", "rage", "deadlock",
+            "clips", "brb", "ending", "starting-soon", "counters", "scenes"}
 
 TOKEN = "changeme"
 VIEWPORT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "viewport_state.json")
