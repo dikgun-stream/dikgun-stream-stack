@@ -79,6 +79,18 @@ def apply_to_current(kind: str, values: dict, remove: bool) -> tuple[int, int]:
                     added += 1
             continue
         if has:
+            if not remove:
+                existing = next(f for f in (src.get("f") or []) if f.get("name") == FILTER_NAME)
+                filt = make_filter(**values)
+                filt["id"] = existing.get("id")
+                r = ls.run(f"try{{ const x = await {S}.source.updateAdvancedFilter("
+                           f"{{sourceId: {json.dumps(src['id'])}, filter: {json.dumps(filt)}}});"
+                           f" return JSON.stringify(x); }}catch(e){{ return 'ERR ' + String(e&&e.message||e).slice(0,80); }}")
+                if "result" in str(r.get("value")):
+                    added += 1
+                else:
+                    print(f"      FAILED update {str(src.get('n'))[:24]}: {str(r.get('value'))[:80]}")
+                continue
             skipped += 1
             continue
         r = ls.run(f"try{{ const x = await {S}.source.addAdvancedFilter("
@@ -96,10 +108,11 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--remove", action="store_true")
     ap.add_argument("--status", action="store_true")
-    ap.add_argument("--gamma", type=float, default=40.0)
+    ap.add_argument("--gamma", type=float, default=0.35)
     ap.add_argument("--brightness", type=float, default=0.0)
     ap.add_argument("--contrast", type=float, default=0.0)
-    ap.add_argument("--saturation", type=float, default=10.0)
+    ap.add_argument("--saturation", type=float, default=1.0,
+                    help="MULTIPLIER: 1.0 = unchanged, 1.1 = +10%% saturated")
     ap.add_argument("--only", default="", help="comma list of scene names")
     args = ap.parse_args(argv)
 
