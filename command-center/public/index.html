@@ -61,10 +61,12 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div class="row"><span>studio view</span><span id="tl-view" class="pill">…</span></div>
     <div class="row"><span>scene sources</span><span id="tl-src">…</span></div>
     <div><select id="tl-scene-pick" style="width:70%"></select>
-         <button onclick="api('tl/scene',{name:sel('#tl-scene-pick').value})">Switch</button></div>
+         <button onclick="api('tl/scene',{name:sel('#tl-scene-pick').value})">Switch</button>
+         <button onclick="api('scene/both',{name:sel('#tl-scene-pick').value})">Switch OBS+TL</button></div>
     <div>
       <button onclick="api('tl/relaunch',{})">↻ Relaunch TL</button>
       <button onclick="api('tunnel/refresh',{})">↻ Refresh tunnel</button>
+      <label class="ori" style="margin-left:6px"><input type="checkbox" id="tl-ka" onchange="api('tl/keepalive',{on:this.checked})"> keep-alive</label>
     </div>
   </section>
 

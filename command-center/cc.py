@@ -318,6 +318,21 @@ async def find_output(service: str, orientation: str) -> str | None:
     return None
 
 GOLIVE_STATE: dict = {"running": False, "steps": []}
+KEEPALIVE: dict = {"on": False, "last": None}
+
+
+async def _keepalive_loop():
+    while True:
+        await asyncio.sleep(30)
+        if not KEEPALIVE["on"]:
+            continue
+        try:
+            up = await asyncio.to_thread(tl_keeper.cdp_up)
+            if not up:
+                res = await asyncio.to_thread(tl_keeper.ensure_running)
+                KEEPALIVE["last"] = {"ts": time.time(), "result": res}
+        except Exception as exc:  # noqa: BLE001
+            KEEPALIVE["last"] = {"ts": time.time(), "error": str(exc)[:120]}
 
 
 # ---------------------------------------------------------------------- routes
@@ -354,19 +369,41 @@ async def obs_vcam(b: dict):
     return JSONResponse(await obs_request("StartVirtualCam" if on else "StopVirtualCam"))
 
 
+def tl_switch_scene(name: str) -> bool:
+    """Probe every store entry with this name until one switches LIVE."""
+    import os as _os
+    store = _os.path.join(_os.environ["APPDATA"], "TikTok LIVE Studio", "TTStore", "services.json")
+    try:
+        entries = json.loads(open(store, encoding="utf-8-sig").read())["SourceService"]["state"]["scenes"]
+    except Exception:
+        entries = []
+    for sc in entries:
+        if str(sc.get("name")) != name:
+            continue
+        r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({json.dumps(str(sc['id']))}); return 'ok'; }}"
+                   f"catch(e){{ return String(e); }}")
+        if str(r.get("value")) == "ok":
+            return True
+    return False
+
+
 @app.post("/api/tl/scene")
 async def tl_scene(b: SceneBody):
-    def run():
-        sid = tl_keeper.scene_id(b.name)
-        if not sid:
-            return {"ok": False, "error": f"scene '{b.name}' not found"}
-        r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({json.dumps(sid)}); return 'ok'; }}"
-                   f"catch(e){{ return 'ERR ' + String(e); }}")
-        return {"ok": r.get("value") == "ok"}
     try:
-        return JSONResponse(await asyncio.to_thread(run))
+        ok = await asyncio.to_thread(tl_switch_scene, b.name)
+        return JSONResponse({"ok": ok})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": str(exc)[:140]})
+
+
+@app.post("/api/scene/both")
+async def scene_both(b: SceneBody):
+    """Switch the SAME scene in OBS and LIVE Studio together (linked scenes)."""
+    res: dict = {}
+    r1 = await obs_request("SetCurrentProgramScene", {"sceneName": b.name})
+    res["obs"] = {"ok": bool(r1.get("ok")), "error": r1.get("error", "")}
+    res["tl"] = {"ok": await asyncio.to_thread(tl_switch_scene, b.name)}
+    return JSONResponse({"ok": res["obs"]["ok"] or res["tl"]["ok"], **res})
 
 
 @app.post("/api/tl/relaunch")
@@ -659,6 +696,18 @@ async def static_or_404(path: str):
     if target.is_file() and str(target).startswith(str(PUBLIC.resolve())):
         return FileResponse(target)
     return FileResponse(PUBLIC / "index.html")
+
+
+@app.post("/api/tl/keepalive")
+async def tl_keepalive(b: dict):
+    """Auto-relaunch LIVE Studio if its debug port drops (needs elevation for UAC-free)."""
+    KEEPALIVE["on"] = bool(b.get("on"))
+    return JSONResponse({"ok": True, "on": KEEPALIVE["on"], "note": "relaunch needs admin; the dashboard inherits it from Streamer-Mode"})
+
+
+@app.on_event("startup")
+async def _startup():
+    asyncio.create_task(_keepalive_loop())
 
 
 if __name__ == "__main__":

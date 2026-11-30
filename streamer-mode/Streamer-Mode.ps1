@@ -425,6 +425,24 @@ $dshPred  = { param($p) $p.ProcessName -eq 'DeepSeek Harness' }
 
 Start-IfNeeded -Label 'OBS' -Exe $OBS_EXE -WorkDir $OBS_DIR `
     -Arguments @('--disable-shutdown-check', '--profile', 'Untitled', '--collection', 'DikGun') -Predicate $obsPred
+
+# Command Center - the one-page dashboard on :7477. It is a console-less python
+# process (no window to find), so it is deduped by its port instead of a
+# predicate. Running from Streamer-Mode (elevated) also lets its TL keep-alive
+# relaunch LIVE Studio without a UAC prompt.
+$ccListening = Get-NetTCPConnection -LocalPort 7477 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $ccListening) {
+    $ccPy = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+    if (-not (Test-Path $ccPy)) { $ccPy = 'python' }
+    if ($DryRun) { Write-Log 'DRY   would launch Command Center (http://127.0.0.1:7477/)' }
+    else {
+        $ccDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'command-center'
+        if (Test-Path (Join-Path $ccDir 'cc.py')) {
+            Start-Process -FilePath $ccPy -ArgumentList 'cc.py' -WorkingDirectory $ccDir -WindowStyle Hidden | Out-Null
+            Write-Log 'START Command Center (http://127.0.0.1:7477/)'
+        } else { Warn 'Command Center: cc.py not found' }
+    }
+} else { Write-Log 'FOUND Command Center already running' }
 Start-IfNeeded -Label 'Stream Dock' -Exe $DOCK_EXE -Predicate $dockPred
 
 # browser tiles: separate profiles => separate processes => unambiguous handles
