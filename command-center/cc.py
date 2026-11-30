@@ -22,6 +22,7 @@ service method for starting a live): ensure studio view -> click "Lets Go LIVE!"
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import subprocess
@@ -442,7 +443,9 @@ async def unified_golive(b: GoLiveBody):
         async def step(name: str, fn):
             GOLIVE_STATE["steps"].append({"name": name, "state": "running"})
             try:
-                res = await fn()
+                res = fn()
+                if inspect.isawaitable(res):
+                    res = await res
                 state = "done"
                 if isinstance(res, dict) and res.get("ok") is False:
                     state = "error"
