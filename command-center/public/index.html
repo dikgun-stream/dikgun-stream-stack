@@ -75,6 +75,15 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div class="row"><span>overlay server</span><span id="overlay-up" class="pill">…</span></div>
     <div class="row"><span>shim</span><span id="shim-up" class="pill">…</span></div>
     <div class="row"><span>deck</span><span id="deck-up" class="pill">…</span></div>
+    <div><span class="ori">deck actions:</span>
+      <button onclick="api('deck/press',{action:'golive'})">Go Live</button>
+      <button onclick="api('deck/press',{action:'stop'})">Stop</button>
+      <button onclick="api('deck/press',{action:'prep'})">Prep</button>
+      <button onclick="api('deck/press',{action:'panic'})">Panic</button>
+      <button onclick="api('deck/press',{action:'hint'})">Hint</button>
+      <button onclick="api('deck/press',{action:'mic'})">Mic</button>
+      <button onclick="api('deck/press',{action:'tiktok'})">TikTok</button>
+    </div>
     <div class="row"><span>processes</span><span id="procs" style="font-size:11px">…</span></div>
     <div class="row"><span>tunnel url</span><span id="tunnel-url" style="font-size:11px;word-break:break-all">…</span></div>
     <div><button onclick="api('stack/start',{})">⚡ Start whole stack (overlay+relay+shim+tunnel)</button></div>

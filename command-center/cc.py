@@ -492,6 +492,22 @@ async def tunnel_refresh():
     return JSONResponse(tl_keeper.refresh_tunnel())
 
 
+DECK_KEY = "dikgun-deck-2f8c"
+
+
+@app.post("/api/deck/press")
+async def deck_press(b: dict):
+    """Run one deck action through the overlay server (same path the deck uses)."""
+    action = str(b.get("action", ""))
+    if action not in {"golive", "stop", "prep", "panic", "hint", "mic", "tiktok"}:
+        return JSONResponse({"ok": False, "error": f"unknown action {action!r}"})
+    try:
+        with urllib.request.urlopen(f"{OVERLAY}/api/deck?action={action}&k={DECK_KEY}", timeout=15) as r:
+            return JSONResponse({"ok": r.status == 200, "status": r.status})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:140]})
+
+
 @app.post("/api/stack/start")
 async def stack_start():
     """Bring up every backend service: overlay server, relay, shim, tunnel."""
