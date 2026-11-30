@@ -57,8 +57,9 @@ def switch_to(scene_id: str) -> bool:
 def scene_sources() -> list[dict]:
     r = ls.run(f"const s = await {S}.source.getCurrentSceneSourceParamsSnapshot() || [];"
                f"return JSON.stringify(s.map(x => ({{id:x.id, n:x.name, t:x.type, tr:x.track,"
-               f" f:(x.advancedFilters||[]).map(z => ({{name:z.name, type:z.type,"
-               f" g:(z.info&&z.info.colorAdjustFilter)?z.info.colorAdjustFilter.gamma:null}}))}})));")
+               f" f:(x.advancedFilters||[]).map(z => ({{id:z.id, name:z.name, type:z.type,"
+               f" g:(z.info&&z.info.colorAdjustFilter)?z.info.colorAdjustFilter.gamma:null,"
+               f" s:(z.info&&z.info.colorAdjustFilter)?z.info.colorAdjustFilter.saturation:null}}))}})));")
     v = r.get("value")
     return json.loads(v) if isinstance(v, str) else (v or [])
 
