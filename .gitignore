@@ -69,3 +69,6 @@ promo/_soundtrack.mp4
 tiktok-overlays.json
 viewport_state.json
 shim_access.log
+
+# relay binary (29MB) - fetch from github.com/bluenviron/mediamtx
+tiktok/tools/mediamtx/*.exe

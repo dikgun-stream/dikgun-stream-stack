@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Command Center - the one dashboard that runs the whole DikGun stream stack.
+
+One FastAPI app (127.0.0.1:7477) that reaches into every component:
+
+    OBS          obs-websocket (127.0.0.1:4455)   scenes, streams, virtual cam
+    TikTok LIVE  CDP (127.0.0.1:9222)             scene switching, Go LIVE flow
+    relay        mediamtx API (127.0.0.1:9997)    active paths
+    tunnel       cloudflared quick tunnel          URL + reachability
+    overlays     overlay-server (127.0.0.1:7475)  health
+    shim         public_shim (127.0.0.1:7480)     health
+    deck         Stream Dock process              presence
+
+Run:  python command-center\cc.py
+UI :  http://127.0.0.1:7477/
+
+The TikTok Go LIVE flow drives LIVE Studio's own UI over CDP (the app exposes no
+service method for starting a live): ensure studio view -> click "Lets Go LIVE!"
+-> optional title -> click "Go LIVE". See golive.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "overlay-server"))
+sys.path.insert(0, str(REPO / "tiktok"))
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+import obs_client  # noqa: E402
+import server as overlay_server  # noqa: E402  (config + obs_password)
+import lsclient as ls  # noqa: E402
+import golive as tl_live  # noqa: E402  (tiktok Go LIVE flow, same dir via sys.path? no - see import below)
+
+# golive/tl_keeper live next to cc.py in command-center/, but lsclient lives in
+# tiktok/. Import them directly from THIS directory.
+import importlib.util as _ilu
+
+
+def _load(name: str):
+    spec = _ilu.spec_from_file_location(name, HERE / f"{name}.py")
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tl_keeper = _load("tl_keeper")
+tl_live = _load("golive")
+
+app = FastAPI(title="DikGun Command Center")
+
+OBS_WS = "ws://127.0.0.1:4455"
+RELAY_API = "http://127.0.0.1:9997"
+OVERLAY = "http://127.0.0.1:7475"
+SHIM = "http://127.0.0.1:7480"
+STATE = REPO / "tiktok" / "tiktok-overlays.json"
+
+# -------------------------------------------------------------------- helpers
+
+def http_json(url: str, timeout: float = 4.0) -> dict | None:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
+def process_running(name: str) -> bool:
+    try:
+        script = ("Get-Process -ErrorAction SilentlyContinue | "
+                  f"Where-Object {{ $_.ProcessName -like '{name}*' }} | Measure-Object | Select-Object -ExpandProperty Count")
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                             capture_output=True, text=True, timeout=15)
+        return out.stdout.strip().isdigit() and int(out.stdout.strip()) > 0
+    except Exception:
+        return False
+
+
+async def obs_request(request_type: str, data: dict | None = None) -> dict:
+    """One-shot obs-websocket call (fresh connection per request)."""
+    c = obs_client.OBSClient(OBS_WS, password=overlay_server.obs_password())
+    t = asyncio.create_task(c.run())
+    try:
+        for _ in range(25):
+            await asyncio.sleep(0.2)
+            if c.connected:
+                break
+        if not c.connected:
+            return {"ok": False, "error": f"OBS not connected ({c.last_error})"}
+        if data is None:
+            data = {}
+        resp = await asyncio.wait_for(c.request(request_type, data), timeout=8)
+        return {"ok": True, **resp}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:160]}
+    finally:
+        t.cancel()
+
+
+def tunnel_state() -> dict:
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}
+
+
+async def obs_status() -> dict:
+    r = await obs_request("GetVersion")
+    if not r.get("ok"):
+        return {"connected": False, "error": r.get("error", "")}
+    out: dict = {"connected": True, "streaming": False, "scene": "", "vcam": False,
+                 "scenes": [], "streams": {}}
+    try:
+        st = await obs_request("GetStreamStatus")
+        out["streaming"] = bool(st.get("outputActive"))
+        cur = await obs_request("GetCurrentProgramScene")
+        out["scene"] = cur.get("currentProgramSceneName", "")
+        scenes = await obs_request("GetSceneList")
+        out["scenes"] = [s.get("sceneName") for s in scenes.get("scenes", [])]
+        vc = await obs_request("GetVirtualCamStatus")
+        out["vcam"] = bool(vc.get("outputActive"))
+        srv = await obs_request("GetOutputList")
+        out["streams"] = {o.get("outputName"): {"active": o.get("outputActive")}
+                          for o in srv.get("outputs", []) if o.get("outputKind") == "rtmp_output"}
+        out["outputs"] = [{"name": o.get("outputName"), "active": bool(o.get("outputActive"))}
+                          for o in srv.get("outputs", []) if o.get("outputKind") == "rtmp_output"]
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = str(exc)[:120]
+    return out
+
+
+def tl_status() -> dict:
+    out: dict = {"running": False, "cdp": False, "studio_view": False,
+                 "scene": "", "source_count": 0}
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=3) as r:
+            if r.status == 200:
+                out["cdp"] = True
+    except Exception:
+        pass
+    if not out["cdp"]:
+        out["running"] = process_running("TikTokLIVEStudio")
+        return out
+    out["running"] = True
+    try:
+        t = ls.main_target()
+        out["target"] = t.get("id", "")[:12]
+        expr = ("(() => { const out=[]; for (const e of document.querySelectorAll('canvas')) {"
+                "const b=e.getBoundingClientRect(); if (b.width>60&&b.height>60) out.push(1);} return out.length; })()")
+        r = ls.eval_probe(expr)
+        out["studio_view"] = bool(r.get("value"))
+        r2 = ls.run(f"const s = await {ls.SERVICE}.source.getCurrentSceneSourceParamsSnapshot() || [];"
+                    f"return JSON.stringify({{n: s.length, names: s.slice(0,3).map(x => (x.name||'').replace('DSH ',''))}});")
+        val = r2.get("value")
+        if isinstance(val, str):
+            try:
+                snap = json.loads(val)
+                out["source_count"] = snap.get("n", 0)
+                out["scene_sources"] = snap.get("names", [])
+            except json.JSONDecodeError:
+                pass
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = str(exc)[:140]
+    return out
+
+
+def relay_status() -> dict:
+    data = http_json(f"{RELAY_API}/v3/paths/list") or {}
+    paths = data.get("items", [])
+    return {"up": bool(paths is not None), "paths": [
+        {"name": p.get("name"), "ready": p.get("ready"), "readers": len(p.get("readers") or [])}
+        for p in paths][:12]}
+
+
+def tunnel_status() -> dict:
+    st = tunnel_state()
+    url = st.get("url", "")
+    reachable = False
+    if url:
+        try:
+            with urllib.request.urlopen(url, timeout=8) as r:
+                reachable = 200 <= r.status < 500
+        except Exception:
+            reachable = False
+    return {"url": url, "token": st.get("token", ""), "reachable": reachable}
+
+
+def simple_health(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            return r.status < 500
+    except Exception:
+        return False
+
+
+async def all_status() -> dict:
+    obs = await obs_status()
+    relay = await asyncio.to_thread(relay_status)
+    tl = await asyncio.to_thread(tl_status)
+    return {
+        "ts": time.time(),
+        "obs": obs,
+        "tl": tl,
+        "relay": relay,
+        "tunnel": await asyncio.to_thread(tunnel_status),
+        "overlay": {"up": simple_health(f"{OVERLAY}/overlay/chat")},
+        "shim": {"up": simple_health(SHIM)},
+        "processes": {
+            "tiktok_live_studio": process_running("TikTok"),
+            "obs64": process_running("obs64"),
+            "cloudflared": process_running("cloudflared"),
+            "mediamtx": process_running("mediamtx"),
+        },
+        "deck": {"up": process_running("StreamDock") or process_running("HotSpot")},
+    }
+
+
+# ---------------------------------------------------------------------- models
+
+class SceneBody(BaseModel):
+    name: str
+
+
+class GoLiveBody(BaseModel):
+    """Services are checkboxes: each endpoint can stream horizontal/vertical."""
+    obs_scene: str | None = None
+    tl_scene: str | None = None
+    title: str | None = None
+    twitch: dict | None = None          # {"h": bool, "v": bool}
+    youtube: dict | None = None         # {"h": bool, "v": bool}
+    tiktok: bool = False                # LIVE Studio is vertical-only
+    # legacy aliases
+    twitch_b: bool = False
+    youtube_b: bool = False
+
+
+
+
+OUTPUT_ALIASES = {
+    # service + orientation -> candidate output names, first match wins
+    ("twitch", "h"): ["Twitch", "twitch"],
+    ("youtube", "h"): ["YouTube", "youtube"],
+    ("youtube", "v"): ["YouTube V", "YouTube Vertical", "YouTube - RTMPS", "YouTubeV"],
+}
+
+
+async def find_output(service: str, orientation: str) -> str | None:
+    """The OBS RTMP output whose name matches the service+orientation alias."""
+    srv = await obs_request("GetOutputList")
+    if not srv.get("ok"):
+        return None
+    names = [o.get("outputName") for o in srv.get("outputs", [])
+             if o.get("outputKind") == "rtmp_output"]
+    for cand in OUTPUT_ALIASES.get((service, orientation), []):
+        for n in names:
+            if str(n).lower() == cand.lower():
+                return str(n)
+    # loose fallback: contains
+    for cand in OUTPUT_ALIASES.get((service, orientation), []):
+        for n in names:
+            if cand.lower() in str(n).lower():
+                return str(n)
+    return None
+
+GOLIVE_STATE: dict = {"running": False, "steps": []}
+
+
+# ---------------------------------------------------------------------- routes
+
+@app.get("/api/status")
+async def status():
+    return JSONResponse(await all_status())
+
+
+@app.post("/api/obs/scene")
+async def obs_scene(b: SceneBody):
+    return JSONResponse(await obs_request("SetCurrentProgramScene", {"sceneName": b.name}))
+
+
+@app.post("/api/obs/stream")
+async def obs_stream(b: dict):
+    service = b.get("service", "")
+    start = bool(b.get("start"))
+    kind = "StartStream" if start else "StopStream"
+    out: dict = {}
+    outputs = await obs_request("GetOutputList")
+    target = next((o.get("outputName") for o in outputs.get("outputs", [])
+                   if o.get("outputKind") == "rtmp_output" and service.lower() in str(o.get("outputName")).lower()), None)
+    if not target:
+        return JSONResponse({"ok": False, "error": f"no RTMP output matching '{service}'"})
+    r = await obs_request(kind, {"outputName": target})
+    out[target] = r
+    return JSONResponse({"ok": r.get("ok"), "output": target, "detail": r})
+
+
+@app.post("/api/obs/vcam")
+async def obs_vcam(b: dict):
+    on = bool(b.get("on"))
+    return JSONResponse(await obs_request("StartVirtualCam" if on else "StopVirtualCam"))
+
+
+@app.post("/api/tl/scene")
+async def tl_scene(b: SceneBody):
+    def run():
+        sid = tl_keeper.scene_id(b.name)
+        if not sid:
+            return {"ok": False, "error": f"scene '{b.name}' not found"}
+        r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({json.dumps(sid)}); return 'ok'; }}"
+                   f"catch(e){{ return 'ERR ' + String(e); }}")
+        return {"ok": r.get("value") == "ok"}
+    try:
+        return JSONResponse(await asyncio.to_thread(run))
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:140]})
+
+
+@app.post("/api/tl/relaunch")
+async def tl_relaunch():
+    return JSONResponse(tl_keeper.ensure_running())
+
+
+@app.post("/api/tl/golive/prepare")
+async def tl_golive_prepare(b: GoLiveBody):
+    """Open TL's pre-live panel (title/cover) without starting the live."""
+    try:
+        ok = await asyncio.to_thread(tl_live.prepare, b.title or "")
+        return JSONResponse({"ok": ok, "note": "pre-live panel opened; call /api/tl/golive/start to go live"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
+@app.post("/api/tl/golive/start")
+async def tl_golive_start():
+    try:
+        ok = await asyncio.to_thread(tl_live.start)
+        return JSONResponse({"ok": ok})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
+@app.post("/api/golive")
+async def unified_golive(b: GoLiveBody):
+    """One button: OBS scene + streams + TL scene + TikTok live, step by step."""
+    if GOLIVE_STATE["running"]:
+        return JSONResponse({"ok": False, "error": "go-live already running"})
+    GOLIVE_STATE["running"] = True
+    GOLIVE_STATE["steps"] = []
+
+    async def run():
+        async def step(name: str, fn):
+            GOLIVE_STATE["steps"].append({"name": name, "state": "running"})
+            try:
+                res = await fn()
+                state = "done"
+                if isinstance(res, dict) and res.get("ok") is False:
+                    state = "error"
+                GOLIVE_STATE["steps"][-1].update({"state": state, "detail": res})
+            except Exception as exc:  # noqa: BLE001
+                GOLIVE_STATE["steps"][-1].update({"state": "error", "detail": str(exc)[:120]})
+
+        async def start_output(service: str, orientation: str):
+            out = await find_output(service, orientation)
+            if not out:
+                return {"ok": False, "error": f"no OBS output for {service} {orientation.upper()}"}
+            r = await obs_request("StartStream", {"outputName": out})
+            return {"ok": r.get("ok"), "output": out, "detail": r}
+
+        if b.obs_scene:
+            await step(f"OBS scene -> {b.obs_scene}", lambda: obs_request("SetCurrentProgramScene", {"sceneName": b.obs_scene}))
+
+        twitch = b.twitch or ({"h": bool(b.twitch_b), "v": False})
+        youtube = b.youtube or ({"h": bool(b.youtube_b), "v": False})
+        for svc, ori in (("twitch", "h"), ("twitch", "v"), ("youtube", "h"), ("youtube", "v")):
+            box = twitch if svc == "twitch" else youtube
+            if box and box.get(ori):
+                await step(f"{svc.title()} {ori.upper()} stream", lambda svc=svc, ori=ori: start_output(svc, ori))
+        if b.tl_scene:
+            def tlswitch():
+                sid = tl_keeper.scene_id(b.tl_scene)
+                if not sid:
+                    return {"ok": False, "error": "scene not found"}
+                r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({json.dumps(sid)}); return 'ok'; }}"
+                           f"catch(e){{ return 'ERR ' + String(e); }}")
+                return {"ok": r.get("value") == "ok"}
+            await step(f"TikTok scene -> {b.tl_scene}", lambda: asyncio.to_thread(tlswitch))
+        if b.tiktok:
+            await step("TikTok pre-live panel", lambda: asyncio.to_thread(tl_live.prepare, b.title or ""))
+            await step("TikTok GO LIVE", lambda: asyncio.to_thread(tl_live.start))
+        GOLIVE_STATE["running"] = False
+
+    asyncio.create_task(run())
+    return JSONResponse({"ok": True, "steps": GOLIVE_STATE["steps"]})
+
+
+@app.get("/api/golive/status")
+async def golive_status():
+    return JSONResponse(GOLIVE_STATE)
+
+
+@app.post("/api/golive/stop-all")
+async def golive_stop_all():
+    """Stop every active OBS RTMP output."""
+    srv = await obs_request("GetOutputList")
+    stopped = []
+    for o in srv.get("outputs", []):
+        if o.get("outputKind") == "rtmp_output" and o.get("outputActive"):
+            name = o.get("outputName")
+            r = await obs_request("StopStream", {"outputName": name})
+            stopped.append({"name": name, "ok": r.get("ok")})
+    return JSONResponse({"ok": True, "stopped": stopped})
+
+
+@app.post("/api/tunnel/refresh")
+async def tunnel_refresh():
+    return JSONResponse(tl_keeper.refresh_tunnel())
+
+
+@app.post("/api/stack/start")
+async def stack_start():
+    """Bring up every backend service: overlay server, relay, shim, tunnel."""
+    def run():
+        out = {"steps": []}
+        # 1. overlay server (uvicorn :7475)
+        if not simple_health(f"{OVERLAY}/overlay/chat"):
+            try:
+                subprocess.Popen([sys.executable, "-m", "uvicorn", "server:app",
+                                  "--host", "127.0.0.1", "--port", "7475", "--log-level", "warning"],
+                                 cwd=str(REPO / "overlay-server"),
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                out["steps"].append("overlay server: launched")
+                time.sleep(4)
+                out["steps"].append(f"overlay server: {'up' if simple_health(f'{OVERLAY}/overlay/chat') else 'not yet'}")
+            except Exception as exc:  # noqa: BLE001
+                out["steps"].append(f"overlay server: FAILED {str(exc)[:120]}")
+        else:
+            out["steps"].append("overlay server: already up")
+        # 2. relay (mediamtx) + 3. shim/tunnel via the overlay server's pipeline
+        try:
+            out["relay"] = overlay_server._ensure_relay()
+        except Exception as exc:  # noqa: BLE001
+            out["relay"] = {"ok": False, "error": str(exc)[:160]}
+        try:
+            out["pipeline"] = overlay_server._ensure_tiktok_pipeline(repoint=False)
+        except Exception as exc:  # noqa: BLE001
+            out["pipeline"] = {"ok": False, "error": str(exc)[:160]}
+        return out
+    return JSONResponse(await asyncio.to_thread(run))
+
+
+# --------------------------------------------------------------------- static
+
+PUBLIC = HERE / "public"
+
+
+@app.get("/")
+async def index():
+    return FileResponse(PUBLIC / "index.html")
+
+
+@app.get("/{path:path}")
+async def static_or_404(path: str):
+    if path.startswith("api/"):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    target = (PUBLIC / path).resolve()
+    if target.is_file() and str(target).startswith(str(PUBLIC.resolve())):
+        return FileResponse(target)
+    return FileResponse(PUBLIC / "index.html")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    print("  DikGun Command Center on http://127.0.0.1:7477/")
+    uvicorn.run(app, host="127.0.0.1", port=7477, log_level="info")

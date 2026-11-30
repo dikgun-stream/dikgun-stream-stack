@@ -1,0 +1,63 @@
+# DikGun Command Center
+
+One page that runs the whole stream stack: **OBS · TikTok LIVE Studio · relay ·
+tunnel · overlay server · deck**, with a single unified **GO LIVE** button.
+
+```
+python command-center\cc.py          ->  http://127.0.0.1:7477/
+```
+
+## What it manages
+
+| Component | How | Controls |
+|---|---|---|
+| OBS | obs-websocket :4455 | scene switch, per-service streams, virtual camera |
+| TikTok LIVE Studio | CDP :9222 (debug build) | relaunch/keep-alive, scene switch, **Go LIVE on TikTok** |
+| mediamtx relay | API :9997 | start (via stack), live path list |
+| cloudflared tunnel | process + state file | refresh (quick tunnels expire ~daily) |
+| overlay server | :7475 | start via stack, health |
+| shim | :7480 | start via stack, health |
+| deck | process presence | status |
+
+## GO LIVE panel
+
+Services are **checkboxes**, each endpoint with the orientations it supports:
+
+- **Twitch** — Horizontal / Vertical (started as the matching OBS RTMP output)
+- **YouTube** — Horizontal / Vertical
+- **TikTok** — vertical only, started by driving LIVE Studio's own UI over CDP
+  (the app exposes no service method for going live; the dashboard clicks
+  "Lets Go LIVE!" then "Go LIVE", same flow as the GUI)
+
+The flow runs as background steps (`/api/golive/status` shows progress), so a
+failed step (e.g. OBS down) marks that step red and the rest continue.
+
+## API
+
+```
+GET  /api/status                 everything in one shot
+POST /api/obs/scene              {name}
+POST /api/obs/stream             {service:"Twitch"|"YouTube", start:true|false}
+POST /api/obs/vcam               {on:true|false}
+POST /api/tl/scene               {name}
+POST /api/tl/relaunch            relaunch LIVE Studio with the debug port
+POST /api/tl/golive/prepare      {title?}   open the pre-live panel
+POST /api/tl/golive/start        click GO LIVE
+POST /api/golive                 {obs_scene, tl_scene, title,
+                                  twitch:{h,v}, youtube:{h,v}, tiktok:bool}
+GET  /api/golive/status          step progress
+POST /api/golive/stop-all        stop every active OBS RTMP output
+POST /api/stack/start            overlay server + relay + shim + tunnel
+POST /api/tunnel/refresh         new cloudflared quick tunnel
+```
+
+## Notes
+
+- `tl_keeper.py` owns LIVE Studio's lifecycle (launch-debug.ps1 needs UAC; the
+  Command Center inherits elevation when started from Streamer-Mode).
+- `golive.py` never clicks blind: every button is re-located by text on each
+  call, so window sizes and UI language changes do not break the flow.
+- OBS output names are resolved by alias (`Twitch`, `YouTube`, `YouTube V`, ...)
+  with a contains-fallback; unknown endpoints surface as a red step, not silence.
+- The mediamtx binary lives at `tiktok/tools/mediamtx/` (not committed; fetch a
+  release from github.com/bluenviron/mediamtx and drop it there).

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DikGun Command Center</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;
+--green:#3fb950;--red:#f85149;--yellow:#d29922;--blue:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 "Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0}
+header .sub{color:var(--dim);font-size:12px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;padding:16px 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line)}
+.row:last-child{border-bottom:none}
+.pill{padding:1px 9px;border-radius:10px;font-size:12px;font-weight:600}
+.ok{background:#12261a;color:var(--green)}.bad{background:#2d1517;color:var(--red)}.warn{background:#2b2113;color:var(--yellow)}
+button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:7px 12px;margin:3px 4px 3px 0;cursor:pointer;font-size:13px}
+button:hover{border-color:var(--blue)}
+button.go{background:#1f3d2b;border-color:var(--green);font-weight:700}
+button.stop{background:#3d1f1f;border-color:var(--red)}
+select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:6px}
+input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:6px 9px;width:100%}
+#steps{margin-top:8px;font-size:12px;color:var(--dim)}
+#steps .done{color:var(--green)}#steps .error{color:var(--red)}#steps .running{color:var(--yellow)}
+#log{grid-column:1/-1;height:180px;overflow:auto;font:12px/1.5 Consolas,monospace;background:#0a0d12;border:1px solid var(--line);border-radius:8px;padding:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.big{grid-column:span 2}
+.svc{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.svc label{display:inline-flex;align-items:center;gap:6px;margin-right:14px;cursor:pointer}
+.svc .name{font-weight:700;display:inline-block;min-width:76px}
+.ori{color:var(--dim);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>DikGun Command Center</h1>
+  <span class="sub">one page for OBS · TikTok LIVE · relay · tunnel · overlays · deck</span>
+</header>
+<main>
+  <section class="card">
+    <h2>OBS</h2>
+    <div class="row"><span>websocket</span><span id="obs-ws" class="pill">…</span></div>
+    <div class="row"><span>streaming</span><span id="obs-streaming" class="pill">…</span></div>
+    <div class="row"><span>program scene</span><span id="obs-scene">…</span></div>
+    <div class="row"><span>virtual camera</span><span id="obs-vcam" class="pill">…</span></div>
+    <div><select id="obs-scene-pick" style="width:70%"></select>
+         <button onclick="api('obs/scene',{name:sel('#obs-scene-pick').value})">Switch</button></div>
+    <div>
+      <button onclick="api('obs/vcam',{on:true})">VCam on</button>
+      <button onclick="api('obs/vcam',{on:false})">VCam off</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>TikTok LIVE Studio</h2>
+    <div class="row"><span>running / CDP</span><span id="tl-up" class="pill">…</span></div>
+    <div class="row"><span>studio view</span><span id="tl-view" class="pill">…</span></div>
+    <div class="row"><span>scene sources</span><span id="tl-src">…</span></div>
+    <div><select id="tl-scene-pick" style="width:70%"></select>
+         <button onclick="api('tl/scene',{name:sel('#tl-scene-pick').value})">Switch</button></div>
+    <div>
+      <button onclick="api('tl/relaunch',{})">↻ Relaunch TL</button>
+      <button onclick="api('tunnel/refresh',{})">↻ Refresh tunnel</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Relay / Tunnel / Services</h2>
+    <div class="row"><span>relay paths</span><span id="relay-paths">…</span></div>
+    <div class="row"><span>tunnel reachable</span><span id="tunnel-up" class="pill">…</span></div>
+    <div class="row"><span>overlay server</span><span id="overlay-up" class="pill">…</span></div>
+    <div class="row"><span>shim</span><span id="shim-up" class="pill">…</span></div>
+    <div class="row"><span>deck</span><span id="deck-up" class="pill">…</span></div>
+    <div class="row"><span>processes</span><span id="procs" style="font-size:11px">…</span></div>
+    <div class="row"><span>tunnel url</span><span id="tunnel-url" style="font-size:11px;word-break:break-all">…</span></div>
+    <div><button onclick="api('stack/start',{})">⚡ Start whole stack (overlay+relay+shim+tunnel)</button></div>
+  </section>
+
+  <section class="card big">
+    <h2>GO LIVE</h2>
+    <div class="grid2">
+      <div>
+        <div class="svc">
+          <span class="name">Twitch</span>
+          <label><input type="checkbox" id="sv-twitch"> enabled</label>
+          <label class="ori"><input type="checkbox" id="tw-h" checked> Horizontal</label>
+          <label class="ori"><input type="checkbox" id="tw-v"> Vertical</label>
+        </div>
+        <div class="svc">
+          <span class="name">YouTube</span>
+          <label><input type="checkbox" id="sv-youtube" checked> enabled</label>
+          <label class="ori"><input type="checkbox" id="yt-h" checked> Horizontal</label>
+          <label class="ori"><input type="checkbox" id="yt-v"> Vertical</label>
+        </div>
+        <div class="svc">
+          <span class="name">TikTok</span>
+          <label><input type="checkbox" id="sv-tiktok" checked> enabled</label>
+          <label class="ori">Vertical only</label>
+        </div>
+      </div>
+      <div>
+        <label class="ori">OBS scene</label>
+        <select id="gl-obs"><option value="">(unchanged)</option></select>
+        <label class="ori">TikTok scene</label>
+        <select id="gl-tl"><option value="">(unchanged)</option></select>
+        <label class="ori">Live title</label>
+        <input type="text" id="gl-title" placeholder="Stream title">
+        <div id="steps"></div>
+      </div>
+    </div>
+    <div>
+      <button class="go" onclick="unifiedGo()">🚀 GO LIVE</button>
+      <button class="stop" onclick="stopAll()">■ STOP EVERYTHING</button>
+    </div>
+  </section>
+
+  <section class="card big">
+    <h2>Log</h2>
+    <div id="log">…</div>
+  </section>
+</main>
+<script>
+const sel = s => document.querySelector(s);
+const el = id => document.getElementById(id);
+function pill(id, up, text){ const p=el(id); p.textContent=text??(up?'up':'down'); p.className='pill '+(up?'ok':'bad'); }
+function logLine(msg){
+  const l=el('log'); const d=new Date().toLocaleTimeString();
+  l.innerHTML+=`<div><span style="color:var(--dim)">${d}</span> ${msg}</div>`;
+  l.scrollTop=l.scrollHeight;
+}
+async function api(path, body){
+  try{
+    const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+    const j=await r.json();
+    logLine(`POST ${path} → ${JSON.stringify(j).slice(0,160)}`);
+    refresh();
+  }catch(e){ logLine(`POST ${path} → ${e}`); }
+}
+function fillScenes(){
+  const scenes=(window.status && window.status.obs && window.status.obs.scenes)||[];
+  ['obs-scene-pick','gl-obs','tl-scene-pick','gl-tl'].forEach(id=>{
+    const b=el(id); const cur=b.value;
+    b.innerHTML='<option value="">(unchanged)</option>'+scenes.map(n=>`<option>${n}</option>`).join('');
+    b.value=cur;
+  });
+}
+async function refresh(){
+  try{
+    const r=await fetch('/api/status'); window.status=await r.json(); const s=window.status;
+    pill('obs-ws', s.obs.connected, s.obs.connected?'connected':(s.obs.error||'down'));
+    pill('obs-streaming', s.obs.streaming, s.obs.streaming?'LIVE':'off');
+    el('obs-scene').textContent=s.obs.scene||'—';
+    pill('obs-vcam', s.obs.vcam, s.obs.vcam?'on':'off');
+    pill('tl-up', s.tl.cdp, s.tl.cdp?'cdp':(s.tl.running?'no cdp':'not running'));
+    pill('tl-view', s.tl.studio_view, s.tl.studio_view?'studio':'home');
+    el('tl-src').textContent=s.tl.source_count+' sources'+(s.tl.scene_sources?(' · '+s.tl.scene_sources.join(', ')):'');
+    el('relay-paths').textContent=(s.relay.paths||[]).map(p=>p.name+'('+(p.ready?'✓':'✗')+')').join(', ')||'none';
+    pill('tunnel-up', s.tunnel.reachable, s.tunnel.reachable?'reachable':'DEAD');
+    pill('overlay-up', s.overlay.up); pill('shim-up', s.shim.up); pill('deck-up', s.deck.up);
+    el('tunnel-url').textContent=s.tunnel.url||'—';
+    el('procs').textContent=Object.entries(s.processes||{}).map(([k,v])=>k.replace(/_/g,' ')+':'+(v?'✓':'✗')).join('  ');
+    fillScenes();
+  }catch(e){ logLine('refresh: '+e); }
+}
+async function unifiedGo(){
+  const body={
+    obs_scene:sel('#gl-obs').value,
+    tl_scene:sel('#gl-tl').value,
+    title:sel('#gl-title').value,
+    twitch:{h:sel('#tw-h').checked, v:sel('#tw-v').checked},
+    youtube:{h:sel('#yt-h').checked, v:sel('#yt-v').checked},
+    tiktok:sel('#sv-tiktok').checked,
+  };
+  if(!sel('#sv-twitch').checked) body.twitch={h:false,v:false};
+  if(!sel('#sv-youtube').checked) body.youtube={h:false,v:false};
+  logLine('🚀 GO LIVE → '+JSON.stringify(body));
+  const r=await fetch('/api/golive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  logLine('started: '+JSON.stringify(await r.json()).slice(0,220));
+  const t=setInterval(async()=>{
+    const j=await (await fetch('/api/golive/status')).json();
+    const steps=el('steps');
+    steps.innerHTML=j.steps.map(x=>`<div class="${x.state}">${x.state==='done'?'✓':'·'} ${x.name} ${x.detail?('— '+JSON.stringify(x.detail).slice(0,110)):''}</div>`).join('');
+    if(!j.running){ clearInterval(t); refresh(); }
+  },1200);
+}
+async function stopAll(){
+  logLine('■ STOP EVERYTHING');
+  const j=await (await fetch('/api/golive/stop-all',{method:'POST'})).json();
+  logLine('stopped: '+JSON.stringify(j).slice(0,220));
+  refresh();
+}
+refresh(); setInterval(refresh,2500);
+</script>
+</body>
+</html>
