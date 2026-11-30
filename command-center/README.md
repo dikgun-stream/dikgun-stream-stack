@@ -61,3 +61,28 @@ POST /api/tunnel/refresh         new cloudflared quick tunnel
   with a contains-fallback; unknown endpoints surface as a red step, not silence.
 - The mediamtx binary lives at `tiktok/tools/mediamtx/` (not committed; fetch a
   release from github.com/bluenviron/mediamtx and drop it there).
+
+## Going live for real (the one manual step)
+
+Everything up to the last click is verified end to end (dry-run, virtual cam,
+scene switches, filters, deck presses). The single remaining acceptance test is
+firing a REAL GO LIVE, which starts your actual broadcasts - do it from the
+desk:
+
+1. Open http://127.0.0.1:7477/
+2. GO LIVE card: tick the services + orientations you want, pick scenes/title
+3. Click the GO LIVE button - watch the step list go green (OBS scene ->
+   Twitch H -> YouTube H -> YouTube V -> TikTok scene -> TikTok pre-live panel
+   -> GO LIVE)
+4. Confirm on TikTok (LIVE Studio may show one final confirm dialog) and that
+   Twitch/YouTube are live in OBS.
+5. To end: STOP EVERYTHING (stops OBS RTMP outputs); TikTok end-live happens
+   in LIVE Studio itself.
+
+Notes:
+- Twitch = OBS main stream (simple output). YouTube H/V ride it via the Aitum
+  plugins - enable those outputs in their panels first; the dashboard reports
+  their state.
+- TikTok saturation is a MULTIPLIER (1.0 = unchanged) and gamma is 0-5; OBS
+  colour filter uses gamma 0-1. The Picture/Gamma card exposes both scales.
+
