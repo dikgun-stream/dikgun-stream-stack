@@ -192,15 +192,21 @@ def tunnel_status() -> dict:
         try:
             with urllib.request.urlopen(url, timeout=8) as r:
                 reachable = 200 <= r.status < 500
+        except urllib.error.HTTPError as e:
+            reachable = e.code < 500
         except Exception:
             reachable = False
     return {"url": url, "token": st.get("token", ""), "reachable": reachable}
 
 
 def simple_health(url: str) -> bool:
+    # any HTTP response below 500 counts as up - the shim legitimately 404s on
+    # the bare root and urllib raises on every 4xx otherwise.
     try:
         with urllib.request.urlopen(url, timeout=4) as r:
             return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code < 500
     except Exception:
         return False
 
