@@ -46,7 +46,11 @@ def ffmpeg() -> str:
 
 
 def probe(path: Path) -> dict:
-    exe = ffmpeg().replace("ffmpeg.exe", "ffprobe.exe")
+    # shutil.which can return "ffmpeg.EXE" (uppercase) - a case-sensitive
+    # replace left us calling ffmpeg with ffprobe flags and reading empty JSON
+    exe = str(Path(ffmpeg()).with_name("ffprobe.exe"))
+    if not Path(exe).is_file():
+        exe = str(Path(ffmpeg()).with_name("ffprobe.EXE"))
     # one -show_entries with both sections: ffprobe honours only the LAST one,
     # which silently returned duration 0.0 for every converted clip
     out = subprocess.run([exe, "-v", "error", "-select_streams", "v:0",
