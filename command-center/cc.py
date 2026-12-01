@@ -378,6 +378,38 @@ async def obs_replay(b: dict):
     return JSONResponse({"ok": bool(r.get("ok")), "action": action, "detail": r})
 
 
+CLIPS_DIR = Path("Q:/Game Clips")
+
+
+@app.post("/api/clips/vertical")
+async def clips_vertical(b: dict):
+    """Make a portrait (TikTok-framed) copy of a clip. No file = newest replay."""
+    target = str(b.get("file", "")).strip()
+    if not target:
+        try:
+            clips = sorted(CLIPS_DIR.glob("Replay*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+            clips = [c for c in clips if "[vertical]" not in c.name]
+            if not clips:
+                return JSONResponse({"ok": False, "error": "no replay clips found in Q:/Game Clips"})
+            target = str(clips[0])
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": f"clip folder: {exc}"[:140]})
+    script = REPO / "tools" / "clip_vertical.py"
+    if not script.is_file():
+        return JSONResponse({"ok": False, "error": "tools/clip_vertical.py missing"})
+
+    def run():
+        r = subprocess.run([sys.executable, str(script), target],
+                           capture_output=True, text=True, timeout=3600)
+        return {"returncode": r.returncode,
+                "stdout": (r.stdout or "")[-600:], "stderr": (r.stderr or "")[-400:]}
+    try:
+        res = await asyncio.to_thread(run)
+        return JSONResponse({"ok": res["returncode"] == 0, "file": target, **res})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
 @app.post("/api/obs/vcam")
 async def obs_vcam(b: dict):
     on = bool(b.get("on"))
