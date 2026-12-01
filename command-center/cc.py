@@ -132,6 +132,8 @@ async def obs_status() -> dict:
         out["scenes"] = [s.get("sceneName") for s in scenes.get("scenes", [])]
         vc = await obs_request("GetVirtualCamStatus")
         out["vcam"] = bool(vc.get("outputActive"))
+        rb = await obs_request("GetReplayBufferStatus")
+        out["replay"] = bool(rb.get("outputActive"))
         srv = await obs_request("GetOutputList")
         out["streams"] = {o.get("outputName"): {"active": o.get("outputActive")}
                           for o in srv.get("outputs", []) if o.get("outputKind") == "rtmp_output"}
@@ -362,6 +364,18 @@ async def obs_stream(b: dict):
     r = await obs_request(kind, {"outputName": target})
     out[target] = r
     return JSONResponse({"ok": r.get("ok"), "output": target, "detail": r})
+
+
+@app.post("/api/obs/replay")
+async def obs_replay(b: dict):
+    """Replay buffer: start/stop the rolling buffer, or save a clip to disk."""
+    action = str(b.get("action", ""))
+    req = {"start": "StartReplayBuffer", "stop": "StopReplayBuffer",
+           "save": "SaveReplayBuffer"}.get(action)
+    if not req:
+        return JSONResponse({"ok": False, "error": "action must be start|stop|save"})
+    r = await obs_request(req)
+    return JSONResponse({"ok": bool(r.get("ok")), "action": action, "detail": r})
 
 
 @app.post("/api/obs/vcam")

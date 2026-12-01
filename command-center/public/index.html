@@ -47,11 +47,17 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div class="row"><span>streaming</span><span id="obs-streaming" class="pill">…</span></div>
     <div class="row"><span>program scene</span><span id="obs-scene">…</span></div>
     <div class="row"><span>virtual camera</span><span id="obs-vcam" class="pill">…</span></div>
+    <div class="row"><span>replay buffer</span><span id="obs-rb" class="pill">…</span></div>
     <div><select id="obs-scene-pick" style="width:70%"></select>
          <button onclick="api('obs/scene',{name:sel('#obs-scene-pick').value})">Switch</button></div>
     <div>
       <button onclick="api('obs/vcam',{on:true})">VCam on</button>
       <button onclick="api('obs/vcam',{on:false})">VCam off</button>
+    </div>
+    <div>
+      <button onclick="api('obs/replay',{action:'start'})">▶ Replay buffer</button>
+      <button class="go" onclick="api('obs/replay',{action:'save'})">⭘ SAVE CLIP (Alt+Bksp)</button>
+      <button onclick="api('obs/replay',{action:'stop'})">■ Replay off</button>
     </div>
   </section>
 
@@ -184,6 +190,7 @@ async function refresh(){
     pill('obs-streaming', s.obs.streaming, s.obs.streaming?'LIVE':'off');
     el('obs-scene').textContent=s.obs.scene||'—';
     pill('obs-vcam', s.obs.vcam, s.obs.vcam?'on':'off');
+    pill('obs-rb', s.obs.replay, s.obs.replay?'recording':'off');
     pill('tl-up', s.tl.cdp, s.tl.cdp?'cdp':(s.tl.running?'no cdp':'not running'));
     pill('tl-view', s.tl.studio_view, s.tl.studio_view?'studio':'home');
     el('tl-src').textContent=s.tl.source_count+' sources'+(s.tl.scene_sources?(' · '+s.tl.scene_sources.join(', ')):'');
