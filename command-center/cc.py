@@ -202,6 +202,15 @@ def tunnel_status() -> dict:
     return {"url": url, "token": st.get("token", ""), "reachable": reachable}
 
 
+def open_port(port: int, host: str = "127.0.0.1") -> bool:
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=0.6):
+            return True
+    except OSError:
+        return False
+
+
 def simple_health(url: str) -> bool:
     # any HTTP response below 500 counts as up - the shim legitimately 404s on
     # the bare root and urllib raises on every 4xx otherwise.
@@ -232,7 +241,9 @@ async def all_status() -> dict:
             "cloudflared": process_running("cloudflared"),
             "mediamtx": process_running("mediamtx"),
         },
-        "deck": {"up": process_running("StreamDock") or process_running("HotSpot")},
+        "deck": {"up": process_running("StreamDock") or process_running("HotSpot")
+                 or process_running("Stream Dock")},
+        "supervise": {"on": SUPERVISE["on"], "recent": SUPERVISE["actions"][-3:]},
     }
 
 
@@ -322,6 +333,54 @@ async def find_output(service: str, orientation: str) -> str | None:
 
 GOLIVE_STATE: dict = {"running": False, "steps": []}
 KEEPALIVE: dict = {"on": False, "last": None}
+# The deck's buttons are website actions against the overlay server on :7475,
+# so when that process dies every deck key silently does nothing. The dashboard
+# supervises the local services that have no window and no auto-start.
+SUPERVISE: dict = {"on": True, "actions": []}
+
+
+def _start_overlay_server() -> bool:
+    try:
+        subprocess.Popen([sys.executable, "-m", "uvicorn", "server:app",
+                          "--host", "127.0.0.1", "--port", "7475", "--log-level", "warning"],
+                         cwd=str(REPO / "overlay-server"),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    except Exception:
+        return False
+
+
+def _start_shim() -> bool:
+    try:
+        st = tunnel_state()
+        token = st.get("token") or ""
+        subprocess.Popen([sys.executable, str(REPO / "tiktok" / "public_shim.py"),
+                          "--port", "7480", "--token", token],
+                         cwd=str(REPO / "tiktok"),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    except Exception:
+        return False
+
+
+async def _supervise_loop():
+    while True:
+        await asyncio.sleep(20)
+        if not SUPERVISE["on"]:
+            continue
+        try:
+            if not simple_health(f"{OVERLAY}/overlay/chat"):
+                ok = await asyncio.to_thread(_start_overlay_server)
+                SUPERVISE["actions"].append({"ts": time.time(), "what": "overlay server", "started": ok})
+            if not simple_health(SHIM):
+                ok = await asyncio.to_thread(_start_shim)
+                SUPERVISE["actions"].append({"ts": time.time(), "what": "shim", "started": ok})
+            if not await asyncio.to_thread(lambda: open_port(1935)):
+                await asyncio.to_thread(overlay_server._ensure_relay)
+                SUPERVISE["actions"].append({"ts": time.time(), "what": "relay", "started": True})
+            SUPERVISE["actions"] = SUPERVISE["actions"][-20:]
+        except Exception as exc:  # noqa: BLE001
+            SUPERVISE["actions"].append({"ts": time.time(), "what": "error", "detail": str(exc)[:120]})
 
 
 async def _keepalive_loop():
@@ -754,9 +813,17 @@ async def tl_keepalive(b: dict):
     return JSONResponse({"ok": True, "on": KEEPALIVE["on"], "note": "relaunch needs admin; the dashboard inherits it from Streamer-Mode"})
 
 
+@app.post("/api/supervise")
+async def supervise(b: dict):
+    """Keep the windowless local services (overlay server, shim, relay) alive."""
+    SUPERVISE["on"] = bool(b.get("on"))
+    return JSONResponse({"ok": True, "on": SUPERVISE["on"], "recent": SUPERVISE["actions"][-5:]})
+
+
 @app.on_event("startup")
 async def _startup():
     asyncio.create_task(_keepalive_loop())
+    asyncio.create_task(_supervise_loop())
 
 
 if __name__ == "__main__":
