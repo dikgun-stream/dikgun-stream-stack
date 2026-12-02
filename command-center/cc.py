@@ -774,6 +774,18 @@ async def tl_golive_prepare(b: GoLiveBody):
         return JSONResponse({"ok": False, "error": str(exc)[:160]})
 
 
+@app.post("/api/tl/golive/close")
+async def tl_golive_close():
+    """Close the pre-live panel without starting (back out safely)."""
+    return JSONResponse({"ok": await asyncio.to_thread(tl_live.close)})
+
+
+@app.get("/api/tl/golive/panel")
+async def tl_golive_panel():
+    """Read the pre-live panel state (open, title text, GO LIVE button)."""
+    return JSONResponse(await asyncio.to_thread(tl_live.status))
+
+
 @app.post("/api/tl/golive/start")
 async def tl_golive_start():
     try:
