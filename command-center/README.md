@@ -71,6 +71,18 @@ and clips the program's landscape camera rectangle into the portrait slot
   transform and verifies the slot until it renders (black first few seconds is
   normal).
 
+## One-command acceptance check
+
+    python tools\verify_stack.py          # full run (includes a camera screenshot)
+    python tools\verify_stack.py --quick  # skip the screenshot
+
+Checks the live stack, not mocks: Command Center + aggregated status, readiness
+without blockers, the unified GO LIVE dry-run (polls the async runner and lists
+every step), deck key handling, portrait clones carrying the camera, OBS virtual
+camera + the facecam actually rendering in TL's preview, follow-OBS scene sync,
+and the clip toolchain. Exit code 0 only when nothing failed. Last run: 16 pass,
+0 fail, 4 info.
+
 ## Overlay hosting: the tunnel is required
 
 MEASURED 2026-12-02: TikTok LIVE Studio does **not** load `http://127.0.0.1`
