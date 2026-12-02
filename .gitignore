@@ -72,3 +72,23 @@ shim_access.log
 
 # relay binary (29MB) - fetch from github.com/bluenviron/mediamtx
 tiktok/tools/mediamtx/*.exe
+
+# ---- workspace consolidation 2026-12-02 ------------------------------------
+# obs-build-lab: the original 6.7GB lab bench. Track its SOURCE files
+# (scripts/specs), keep its media, scan outputs and installers out of git.
+obs-build-lab/*
+!obs-build-lab/*.py
+!obs-build-lab/*.ps1
+!obs-build-lab/*.md
+!obs-build-lab/*.txt
+!obs-build-lab/*.json
+!obs-build-lab/*.bat
+!obs-build-lab/*.cs
+
+# discord-multistream: the 9k-file scratch/cache tree stays local
+discord-multistream/scratch/
+discord-multistream/research/cache*/
+
+# archive copies of pre-reorg folders: keep on disk, out of git
+_archive/
+discord-multistream/deck/*.exe

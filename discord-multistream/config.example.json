@@ -1,0 +1,11 @@
+{
+  "mode": "call",
+  "monitor": "auto",
+  "start_stream": true,
+  "game_match": "EscapeFromTarkov|Escape from Tarkov|EFT|Tarkov",
+  "mute_streams": true,
+  "hide_self": true,
+  "hide_non_video": true,
+  "grid_layout": true,
+  "watch_interval": 5.0
+}

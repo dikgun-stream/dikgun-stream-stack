@@ -1,0 +1,3 @@
+started pid=18092
+python=C:\Users\JR\AppData\Local\Programs\Python\Python312\pythonw.exe
+tool=C:\Users\JR\Documents\deepseek-harness\default-workspace\discord-multistream\wall.py
