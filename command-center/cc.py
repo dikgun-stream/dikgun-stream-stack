@@ -271,6 +271,7 @@ class GoLiveBody(BaseModel):
     twitch: dict | None = None          # {"h": bool, "v": bool}
     youtube: dict | None = None         # {"h": bool, "v": bool}
     tiktok: bool = False                # LIVE Studio is vertical-only
+    camera: bool = False                # put the OBS-cam facecam in the TikTok scene first
     dry_run: bool = False               # resolve + report, start nothing
     # legacy aliases
     twitch_b: bool = False
@@ -505,6 +506,57 @@ async def tl_launch():
         return JSONResponse({"ok": False, "error": str(exc)[:140]})
 
 
+def tl_camera_scenes() -> dict:
+    """Which cloned TL scenes carry the OBS-cam source (store read, no CDP)."""
+    try:
+        store = Path(os.environ["APPDATA"]) / "TikTok LIVE Studio" / "TTStore" / "services.json"
+        d = json.loads(store.read_text(encoding="utf-8-sig"))["SourceService"]["state"]
+    except Exception:
+        return {"known": False}
+    with_cam, without = [], []
+    for scene in d.get("scenes", []):
+        name = str(scene.get("name"))
+        entry = (d.get("sceneSource") or {}).get(scene.get("id")) or {}
+        data = entry.get("data") or {}
+        if not data:
+            continue
+        has = any(v.get("type") == "camera" for v in data.values())
+        (with_cam if has else without).append(name)
+    return {"known": True, "with_camera": with_cam, "without_camera": without}
+
+
+@app.get("/api/tl/camera/status")
+async def tl_camera_status():
+    obs = await obs_status()
+    return JSONResponse({"vcam": bool(obs.get("vcam")), "scenes": await asyncio.to_thread(tl_camera_scenes)})
+
+
+@app.post("/api/tl/camera")
+async def tl_camera(b: dict):
+    """Add/remove the OBS Virtual Camera source in the TikTok scenes."""
+    action = str(b.get("action", "apply"))
+    only = str(b.get("only", ""))
+    if action not in ("apply", "remove"):
+        return JSONResponse({"ok": False, "error": "action must be apply|remove"})
+    script = REPO / "tiktok" / "livestudio_camera_from_obs.py"
+    if not script.is_file():
+        return JSONResponse({"ok": False, "error": "livestudio_camera_from_obs.py missing"})
+
+    def run():
+        args = [sys.executable, str(script), "--apply"]
+        args += ["--remove"] if action == "remove" else ["--no-vcam"]
+        if only:
+            args += ["--only", only]
+        r = subprocess.run(args, cwd=str(REPO / "tiktok"), capture_output=True, text=True, timeout=1800)
+        return {"returncode": r.returncode, "stdout": (r.stdout or "")[-1500:],
+                "stderr": (r.stderr or "")[-600:]}
+    try:
+        res = await asyncio.to_thread(run)
+        return JSONResponse({"ok": res["returncode"] == 0, "action": action, **res})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
 @app.post("/api/tl/verify-overlays")
 async def tl_verify_overlays():
     """Do TL's Link sources actually RENDER from their current host?
@@ -725,6 +777,10 @@ async def golive_readiness():
         warnings.append("OBS is not streaming yet (GO LIVE will start Twitch if ticked)")
     if obs.get("connected") and not obs.get("replay"):
         warnings.append("Replay buffer is off (no clips while live)")
+    cam = tl_camera_scenes()
+    if cam.get("known") and cam.get("with_camera") and obs.get("connected") and not obs.get("vcam"):
+        warnings.append("TikTok scenes use the OBS-cam source but OBS Virtual Camera is OFF - "
+                        "the facecam boxes will be black")
     if not simple_health(f"{OVERLAY}/overlay/chat"):
         blockers.append("overlay server is down (overlays + deck dead)")
     omode = overlay_url_mode()
@@ -839,6 +895,21 @@ async def unified_golive(b: GoLiveBody):
                            f"catch(e){{ return 'ERR ' + String(e); }}")
                 return {"ok": r.get("value") == "ok"}
             await step(f"TikTok scene -> {b.tl_scene}", lambda: asyncio.to_thread(tlswitch))
+        if b.camera:
+            def cam_step():
+                if b.dry_run:
+                    st = tl_camera_scenes()
+                    return {"ok": True, "dry_run": True,
+                            "scenes_with_camera": st.get("with_camera", [])}
+                script = REPO / "tiktok" / "livestudio_camera_from_obs.py"
+                args = [sys.executable, str(script), "--apply", "--no-vcam"]
+                if b.tl_scene:
+                    args += ["--only", b.tl_scene]
+                r = subprocess.run(args, cwd=str(REPO / "tiktok"),
+                                   capture_output=True, text=True, timeout=1800)
+                return {"ok": r.returncode == 0, "stdout": (r.stdout or "")[-500:]}
+            await step("TikTok facecam (OBS Virtual Camera)", lambda: asyncio.to_thread(cam_step))
+
         if b.tiktok:
             if b.dry_run:
                 await step("TikTok GO LIVE (dry-run)", lambda: {"ok": True, "dry_run": True,

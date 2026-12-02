@@ -75,6 +75,8 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
       <button onclick="api('tl/relaunch',{})">↻ Relaunch TL</button>
       <button onclick="api('tl/launch',{})">▶ Launch TL (UAC)</button>
       <button onclick="verifyOverlays()">✔ Verify overlays render</button>
+      <button onclick="api('tl/camera',{action:'apply'})">📷 Enable facecam (OBS-cam)</button>
+      <button onclick="api('tl/camera',{action:'remove'})">Remove facecam</button>
       <button onclick="api('tunnel/refresh',{})">↻ Refresh tunnel</button>
       <label class="ori" style="margin-left:6px"><input type="checkbox" id="tl-ka" onchange="api('tl/keepalive',{on:this.checked})"> keep-alive</label>
     </div>
@@ -139,6 +141,7 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
           <span class="name">TikTok</span>
           <label><input type="checkbox" id="sv-tiktok" checked> enabled</label>
           <label class="ori">Vertical only</label>
+          <label class="ori"><input type="checkbox" id="gl-camera" checked> facecam (OBS Virtual Camera)</label>
         </div>
       </div>
       <div>
@@ -233,6 +236,7 @@ async function unifiedGo(){
     twitch:{h:sel('#tw-h').checked, v:sel('#tw-v').checked},
     youtube:{h:sel('#yt-h').checked, v:sel('#yt-v').checked},
     tiktok:sel('#sv-tiktok').checked,
+    camera:sel('#gl-camera').checked,
   };
   if(!sel('#sv-twitch').checked) body.twitch={h:false,v:false};
   if(!sel('#sv-youtube').checked) body.youtube={h:false,v:false};
