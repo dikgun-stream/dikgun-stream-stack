@@ -371,9 +371,10 @@ SUPERVISE: dict = {"on": bool(_load_state().get("supervise", True)), "actions": 
 
 def _start_overlay_server() -> bool:
     try:
+        log = open(os.path.join(os.environ["TEMP"], "cc_overlay_server.err"), "a")
         subprocess.Popen([sys.executable, "-m", "uvicorn", "server:app",
-                          "--host", "127.0.0.1", "--port", "7475", "--log-level", "warning"],
-                         cwd=str(REPO / "overlay-server"),
+                          "--host", "127.0.0.1", "--port", "7475", "--log-level", "info"],
+                         cwd=str(REPO / "overlay-server"), stdout=log, stderr=subprocess.STDOUT,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return True
     except Exception:
@@ -384,9 +385,10 @@ def _start_shim() -> bool:
     try:
         st = tunnel_state()
         token = st.get("token") or ""
+        log = open(os.path.join(os.environ["TEMP"], "cc_shim.err"), "a")
         subprocess.Popen([sys.executable, str(REPO / "tiktok" / "public_shim.py"),
                           "--port", "7480", "--token", token],
-                         cwd=str(REPO / "tiktok"),
+                         cwd=str(REPO / "tiktok"), stdout=log, stderr=subprocess.STDOUT,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return True
     except Exception:

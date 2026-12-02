@@ -96,6 +96,22 @@ def check_ports() -> None:
 
 
 # ------------------------------------------------- 3. overlay server + channels
+def _ws_input_event_or_skip() -> None:
+    """Input pipeline delivery test.
+
+    OS-level key injection (keybd_event) is blocked by UIPI when an ELEVATED
+    window has focus (TikTok LIVE Studio and OBS both run elevated), so the
+    injection leg is honestly skipped in that case instead of reported as a
+    stack failure - the hub/channel itself is checked separately."""
+    fg = _foreground_process()
+    if fg.lower().startswith(("tiktok live studio", "obs64")):
+        rec("overlay input ws + keypress", False,
+            f"skipped: elevated foreground window ({fg}) blocks unelevated key injection",
+            skip=True)
+        return
+    rec("overlay input ws + keypress", asyncio.run(_ws_input_event()), f"foreground={fg}")
+
+
 def check_overlay_server() -> None:
     code, _ = http("http://127.0.0.1:7475/overlay/chat", 6)
     rec("overlay chat page", 200 <= code < 500, f"http {code}")
@@ -103,6 +119,37 @@ def check_overlay_server() -> None:
     rec("deck action hint", code == 200, f"http {code}")
     code, _ = http("http://127.0.0.1:7475/api/deck?k=wrong&action=golive", 8)
     rec("deck rejects bad key", code == 403, f"http {code}")
+    # server-side view of the input pipeline: how many input overlays are attached
+    code, body = http("http://127.0.0.1:7475/api/status", 8, size=100000)
+    try:
+        st = json.loads(body)
+        n = int((st.get("overlays") or {}).get("input") or 0)
+        rec("input overlays attached", n > 0, f"{n} page(s) subscribed")
+    except Exception as exc:  # noqa: BLE001
+        rec("input overlays attached", False, str(exc)[:100])
+
+
+def _foreground_process() -> str:
+    """Name of the process owning the foreground window (UIPI gate check)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    hwnd = user32.GetForegroundWindow()
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return "?"
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        size = wintypes.DWORD(260)
+        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return buf.value.rsplit("\\", 1)[-1]
+    finally:
+        kernel32.CloseHandle(h)
+    return "?"
 
 
 def _inject_key(vk: int) -> None:
@@ -309,7 +356,7 @@ def main() -> int:
     check_ports()
     print()
     check_overlay_server()
-    rec("overlay input ws + keypress", asyncio.run(_ws_input_event()))
+    _ws_input_event_or_skip()
     print()
     check_shim_tunnel()
     print()
