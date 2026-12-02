@@ -148,6 +148,7 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
         <div id="steps"></div>
       </div>
     </div>
+    <div id="ready-line" class="ori">readiness: <button onclick="checkReady()">check</button></div>
     <div>
       <button class="go" onclick="unifiedGo()">🚀 GO LIVE</button>
       <button class="stop" onclick="stopAll()">■ STOP EVERYTHING</button>
@@ -202,6 +203,18 @@ async function refresh(){
     el('procs').textContent=Object.entries(s.processes||{}).map(([k,v])=>k.replace(/_/g,' ')+':'+(v?'✓':'✗')).join('  ');
     fillScenes();
   }catch(e){ logLine('refresh: '+e); }
+}
+async function checkReady(){
+  const r = await fetch('/api/golive/readiness');
+  const j = await r.json();
+  const line = el('ready-line');
+  const warn = (j.warnings||[]).map(w=>'⚠ '+w).join(' · ');
+  if (j.ready) {
+    line.innerHTML = '<span class="ok pill">READY</span> ' + (warn ? '<span class="ori">'+warn+'</span>' : '');
+  } else {
+    line.innerHTML = '<span class="bad pill">BLOCKED</span> ' + (j.blockers||[]).join(' · ');
+  }
+  logLine('readiness: '+JSON.stringify(j).slice(0,220));
 }
 async function unifiedGo(){
   const body={

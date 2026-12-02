@@ -202,6 +202,16 @@ def tunnel_status() -> dict:
     return {"url": url, "token": st.get("token", ""), "reachable": reachable}
 
 
+def _code_or_zero(url: str, timeout: float = 8.0) -> int:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
 def open_port(port: int, host: str = "127.0.0.1") -> bool:
     import socket
     try:
@@ -331,12 +341,32 @@ async def find_output(service: str, orientation: str) -> str | None:
                 return str(n)
     return None
 
+STATE_FILE = HERE / "state.json"
+
+
+def _load_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_state() -> None:
+    try:
+        STATE_FILE.write_text(json.dumps({"supervise": SUPERVISE["on"],
+                                          "keepalive": KEEPALIVE["on"]}, indent=2),
+                              encoding="utf-8")
+    except Exception:
+        pass
+
+
 GOLIVE_STATE: dict = {"running": False, "steps": []}
-KEEPALIVE: dict = {"on": False, "last": None}
+KEEPALIVE: dict = {"on": bool(_load_state().get("keepalive", False)), "last": None}
 # The deck's buttons are website actions against the overlay server on :7475,
 # so when that process dies every deck key silently does nothing. The dashboard
 # supervises the local services that have no window and no auto-start.
-SUPERVISE: dict = {"on": True, "actions": []}
+SUPERVISE: dict = {"on": bool(_load_state().get("supervise", True)), "actions": [],
+                   "tunnel_last": 0.0}
 
 
 def _start_overlay_server() -> bool:
@@ -378,6 +408,18 @@ async def _supervise_loop():
             if not await asyncio.to_thread(lambda: open_port(1935)):
                 await asyncio.to_thread(overlay_server._ensure_relay)
                 SUPERVISE["actions"].append({"ts": time.time(), "what": "relay", "started": True})
+            # quick tunnels expire (~daily) and 1033 the panels; TL overlays are
+            # localhost now, so rotating the tunnel costs nothing important.
+            st = tunnel_state()
+            url = st.get("url", "")
+            if url and time.time() - SUPERVISE.get("tunnel_last", 0.0) > 600:
+                ok = await asyncio.to_thread(lambda: 200 <= _code_or_zero(url) < 500)
+                if not ok:
+                    res = await asyncio.to_thread(tl_keeper.refresh_tunnel)
+                    SUPERVISE["tunnel_last"] = time.time()
+                    SUPERVISE["actions"].append({"ts": time.time(), "what": "tunnel",
+                                                 "started": bool(res.get("ok")),
+                                                 "url": res.get("url", "")})
             SUPERVISE["actions"] = SUPERVISE["actions"][-20:]
         except Exception as exc:  # noqa: BLE001
             SUPERVISE["actions"].append({"ts": time.time(), "what": "error", "detail": str(exc)[:120]})
@@ -534,6 +576,51 @@ async def tl_golive_start():
         return JSONResponse({"ok": ok})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
+@app.get("/api/golive/readiness")
+async def golive_readiness():
+    """Everything GO LIVE needs, checked up front (blockers vs warnings)."""
+    blockers: list[str] = []
+    warnings: list[str] = []
+    obs = await obs_status()
+    if not obs.get("connected"):
+        blockers.append("OBS is not running / websocket down")
+    if obs.get("connected") and not obs.get("streaming"):
+        warnings.append("OBS is not streaming yet (GO LIVE will start Twitch if ticked)")
+    if obs.get("connected") and not obs.get("replay"):
+        warnings.append("Replay buffer is off (no clips while live)")
+    if not simple_health(f"{OVERLAY}/overlay/chat"):
+        blockers.append("overlay server is down (overlays + deck dead)")
+
+    def tl_check() -> dict:
+        out = {"cdp": False, "studio": False, "go_live_button": False}
+        import urllib.request as _ur
+        try:
+            with _ur.urlopen("http://127.0.0.1:9222/json/version", timeout=3) as r:
+                out["cdp"] = r.status == 200
+        except Exception:
+            return out
+        try:
+            import golive as g
+            g._enter_studio()
+            time.sleep(1.0)
+            out["studio"] = True
+            out["go_live_button"] = bool(g.find_text("Lets Go LIVE", contains=True))
+        except Exception:
+            pass
+        return out
+
+    tl = await asyncio.to_thread(tl_check)
+    if not tl["cdp"]:
+        blockers.append("TikTok LIVE Studio is not running (launch it / press STREAM MODE)")
+    elif not tl["studio"]:
+        warnings.append("TL is on its home screen - GO LIVE will switch it to Studio")
+    elif not tl["go_live_button"]:
+        warnings.append("TL Studio has no 'Lets Go LIVE' button visible - check the app state")
+
+    return JSONResponse({"ready": not blockers, "blockers": blockers, "warnings": warnings,
+                         "obs": obs, "tl": tl})
 
 
 @app.post("/api/golive")
@@ -810,6 +897,7 @@ async def static_or_404(path: str):
 async def tl_keepalive(b: dict):
     """Auto-relaunch LIVE Studio if its debug port drops (needs elevation for UAC-free)."""
     KEEPALIVE["on"] = bool(b.get("on"))
+    _save_state()
     return JSONResponse({"ok": True, "on": KEEPALIVE["on"], "note": "relaunch needs admin; the dashboard inherits it from Streamer-Mode"})
 
 
@@ -817,6 +905,7 @@ async def tl_keepalive(b: dict):
 async def supervise(b: dict):
     """Keep the windowless local services (overlay server, shim, relay) alive."""
     SUPERVISE["on"] = bool(b.get("on"))
+    _save_state()
     return JSONResponse({"ok": True, "on": SUPERVISE["on"], "recent": SUPERVISE["actions"][-5:]})
 
 

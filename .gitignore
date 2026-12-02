@@ -92,3 +92,4 @@ discord-multistream/research/cache*/
 # archive copies of pre-reorg folders: keep on disk, out of git
 _archive/
 discord-multistream/deck/*.exe
+command-center/state.json
