@@ -367,7 +367,7 @@ KEEPALIVE: dict = {"on": bool(_load_state().get("keepalive", False)), "last": No
 # Scene sync: follow OBS's program scene in LIVE Studio. The TikTok camera clip
 # is per-scene, so this is what keeps the facecam correct while streaming.
 SYNC: dict = {"on": bool(_load_state().get("sync", False)), "last_obs": None,
-              "last_tl": None, "switches": 0}
+              "last_tl": None, "switches": 0, "skipped": None}
 # The deck's buttons are website actions against the overlay server on :7475,
 # so when that process dies every deck key silently does nothing. The dashboard
 # supervises the local services that have no window and no auto-start.
@@ -421,10 +421,21 @@ async def _scene_sync_loop():
             if not name or name == SYNC["last_obs"]:
                 continue
             SYNC["last_obs"] = name
-            ok = await asyncio.to_thread(tl_switch_scene, name)
-            if ok:
-                SYNC["switches"] += 1
-                SYNC["last_tl"] = name
+            # OBS vertical-canvas scenes (V_*, "Vertical Scene") have no TL
+            # counterpart; the landscape base name is what TL clones.
+            candidates = [name]
+            if name.startswith("V_"):
+                candidates.append(name[2:])
+            ok = False
+            for cand in candidates:
+                ok = await asyncio.to_thread(tl_switch_scene, cand)
+                if ok:
+                    SYNC["switches"] += 1
+                    SYNC["last_tl"] = cand
+                    SYNC["skipped"] = None
+                    break
+            if not ok:
+                SYNC["skipped"] = name
         except Exception:
             client = None
             task = None
@@ -547,9 +558,17 @@ def tl_camera_scenes() -> dict:
         d = json.loads(store.read_text(encoding="utf-8-sig"))["SourceService"]["state"]
     except Exception:
         return {"known": False}
+    try:
+        import livestudio_dump_scenes as _dump
+        obs_names = set(_dump.obs_scenes())
+        cloned = {n[2:] if n.startswith("V_") else n for n in obs_names if n != "Vertical Scene"}
+    except Exception:
+        cloned = set()
     with_cam, without = [], []
     for scene in d.get("scenes", []):
         name = str(scene.get("name"))
+        if cloned and name not in cloned:
+            continue
         entry = (d.get("sceneSource") or {}).get(scene.get("id")) or {}
         data = entry.get("data") or {}
         if not data:
@@ -1141,7 +1160,8 @@ async def tl_sync(b: dict):
 @app.get("/api/tl/sync")
 async def tl_sync_status():
     return JSONResponse({"on": SYNC["on"], "obs_scene": SYNC["last_obs"],
-                         "tl_scene": SYNC["last_tl"], "switches": SYNC["switches"]})
+                         "tl_scene": SYNC["last_tl"], "switches": SYNC["switches"],
+                         "skipped": SYNC["skipped"]})
 
 
 @app.post("/api/tl/keepalive")
