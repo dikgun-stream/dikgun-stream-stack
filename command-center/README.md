@@ -51,6 +51,15 @@ POST /api/stack/start            overlay server + relay + shim + tunnel
 POST /api/tunnel/refresh         new cloudflared quick tunnel
 ```
 
+## Overlay hosting: the tunnel is required
+
+MEASURED 2026-12-02: TikTok LIVE Studio does **not** load `http://127.0.0.1`
+Link sources (portrait input-overlay region: 0.00% lit on localhost vs 4.23%
+lit on the tunnel). Overlays must be served over public HTTPS:
+`python tiktok\livestudio_repoint.py --apply --to-tunnel` after a tunnel
+rotation, `--apply` to host-swap. The supervisor self-heals a dead tunnel and
+readiness blocks when sources still point at localhost or at a dead tunnel.
+
 ## Notes
 
 - `tl_keeper.py` owns LIVE Studio's lifecycle (launch-debug.ps1 needs UAC; the

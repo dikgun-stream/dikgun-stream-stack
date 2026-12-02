@@ -549,7 +549,9 @@ async def tl_verify_overlays():
         }
         out = {name: round(float((np.asarray(reg, dtype=float).max(axis=2) > 60).mean() * 100), 2)
                for name, reg in regions.items()}
-        rendered = any(v > 0.5 for v in out.values())
+        # alerts_top_left overlaps the game band (game pixels count as "lit"),
+        # so only the regions below the band are trustworthy signals.
+        rendered = out["input_bottom_left"] > 0.5 or out["chat_bottom_left"] > 0.5
         return {"ok": True, "rendered": rendered, "regions_lit_pct": out,
                 "overlay_mode": overlay_url_mode(),
                 "verdict": ("overlays render - host is fine" if rendered else
@@ -681,8 +683,17 @@ def overlay_url_mode() -> dict:
         d = json.loads(store.read_text(encoding="utf-8-sig"))["SourceService"]["state"]
     except Exception:
         return {"known": False}
+    # only the CLONED scene set matters; deleted probe scenes stay in the store
+    # forever and would otherwise create a permanent "mixed" warning
+    try:
+        import livestudio_dump_scenes as _dump
+        cloned = set(_dump.obs_scenes())
+    except Exception:
+        cloned = set()
     local = tunnel = other = 0
     for scene in d.get("scenes", []):
+        if cloned and str(scene.get("name")) not in cloned:
+            continue
         entry = (d.get("sceneSource") or {}).get(scene.get("id")) or {}
         for v in (entry.get("data") or {}).values():
             if v.get("type") != "browser":
@@ -717,12 +728,19 @@ async def golive_readiness():
     omode = overlay_url_mode()
     if omode.get("known"):
         tunnel_state_ = tunnel_state()
-        if omode.get("mode") == "tunnel" and not _code_or_zero(tunnel_state_.get("url", "")):
+        tunalive = 200 <= _code_or_zero(tunnel_state_.get("url", "")) < 500
+        if omode.get("localhost"):
+            # measured 2026-12-02: TL renders nothing for 127.0.0.1 Link sources
+            # (input region 0.00% lit localhost vs 4.23% on the tunnel).
+            msg = (f"{omode['localhost']} TL Link source(s) still point at localhost, "
+                   f"which TL does not load - run livestudio_repoint.py --apply --to-tunnel")
+            if omode.get("tunnel"):
+                warnings.append(msg + " (possibly stale store entries)")
+            else:
+                blockers.append(msg)
+        if omode.get("tunnel") and not tunalive:
             blockers.append("TL overlay sources point at a dead tunnel - run "
                             "livestudio_repoint.py --apply")
-        if omode.get("mode") == "mixed":
-            warnings.append(f"TL overlay sources are mixed ({omode['localhost']} localhost / "
-                            f"{omode['tunnel']} tunnel) - run livestudio_repoint.py --apply --localhost")
 
     def tl_check() -> dict:
         out = {"cdp": False, "studio": False, "go_live_button": False}

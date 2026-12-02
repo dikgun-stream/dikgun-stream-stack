@@ -5,11 +5,15 @@ Quick tunnels rotate their hostname whenever cloudflared restarts, so every
 Link source holds a dead URL and the TikTok overlays silently go black (a dead
 hostname surfaces as Cloudflare error 1033 in the panel).
 
-    python livestudio_repoint.py                     # dry run (tunnel host swap)
-    python livestudio_repoint.py --apply             # swap host to the current one
-    python livestudio_repoint.py --apply --localhost # overlay pages straight off
-                                                     # the local overlay server,
-                                                     # no tunnel at all
+    python livestudio_repoint.py                      # dry run (tunnel host swap)
+    python livestudio_repoint.py --apply              # swap host to the current tunnel
+    python livestudio_repoint.py --apply --to-tunnel  # convert localhost URLs back
+                                                      # to the current tunnel
+
+MEASURED 2026-12-02: LIVE Studio does NOT load http://127.0.0.1 Link sources.
+The portrait input-overlay region measured 0.00% lit with localhost URLs and
+4.23% lit after converting the same sources to the tunnel, so public HTTPS is a
+hard requirement. --localhost exists only as a diagnostic switch.
 
 The running app's scene ids can differ from TTStore/services.json (the file
 lags and accumulates deleted scenes), so every scene is addressed by PROBING
@@ -84,6 +88,8 @@ def collect_work(args) -> list[dict]:
             url = str((s.get("payload") or {}).get("url", ""))
             if args.localhost:
                 stale = "/o/" in url
+            elif args.to_tunnel:
+                stale = "127.0.0.1:7475/overlay/" in url
             else:
                 stale = "trycloudflare.com" in url and new_url not in url
             if stale:
@@ -96,6 +102,8 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--localhost", action="store_true",
                     help="repoint overlay pages at http://127.0.0.1:7475/overlay/... (no tunnel)")
+    ap.add_argument("--to-tunnel", action="store_true",
+                    help="convert localhost overlay URLs back to the current tunnel URL")
     args = ap.parse_args(argv)
     try:
         ls.main_target()
@@ -138,6 +146,12 @@ def main(argv=None) -> int:
                 parts = path_q.split("/", 1)
                 page_q = parts[1] if len(parts) > 1 else parts[0]
                 new = f"http://127.0.0.1:7475/overlay/{page_q}"
+            elif args.to_tunnel:
+                # http://127.0.0.1:7475/overlay/<page>?<q>  ->  <tunnel>/o/<token>/<page>?<q>
+                st = json.loads(STATE.read_text(encoding="utf-8-sig"))
+                token = st.get("token", "")
+                page_q = old.split("/overlay/", 1)[-1]
+                new = f"{new_url}/o/{token}/{page_q}"
             else:
                 new = old
                 start = old.find("//") + 2
