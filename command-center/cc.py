@@ -578,6 +578,32 @@ async def tl_golive_start():
         return JSONResponse({"ok": False, "error": str(exc)[:160]})
 
 
+def overlay_url_mode() -> dict:
+    """Which host TL's browser sources point at - localhost or the tunnel."""
+    try:
+        store = Path(os.environ["APPDATA"]) / "TikTok LIVE Studio" / "TTStore" / "services.json"
+        d = json.loads(store.read_text(encoding="utf-8-sig"))["SourceService"]["state"]
+    except Exception:
+        return {"known": False}
+    local = tunnel = other = 0
+    for scene in d.get("scenes", []):
+        entry = (d.get("sceneSource") or {}).get(scene.get("id")) or {}
+        for v in (entry.get("data") or {}).values():
+            if v.get("type") != "browser":
+                continue
+            url = str((v.get("payload") or {}).get("url", ""))
+            if not url:
+                continue
+            if "127.0.0.1" in url or "localhost" in url:
+                local += 1
+            elif "trycloudflare.com" in url:
+                tunnel += 1
+            else:
+                other += 1
+    return {"known": True, "localhost": local, "tunnel": tunnel, "other": other,
+            "mode": "localhost" if local and not tunnel else ("tunnel" if tunnel and not local else "mixed")}
+
+
 @app.get("/api/golive/readiness")
 async def golive_readiness():
     """Everything GO LIVE needs, checked up front (blockers vs warnings)."""
@@ -592,6 +618,15 @@ async def golive_readiness():
         warnings.append("Replay buffer is off (no clips while live)")
     if not simple_health(f"{OVERLAY}/overlay/chat"):
         blockers.append("overlay server is down (overlays + deck dead)")
+    omode = overlay_url_mode()
+    if omode.get("known"):
+        tunnel_state_ = tunnel_state()
+        if omode.get("mode") == "tunnel" and not _code_or_zero(tunnel_state_.get("url", "")):
+            blockers.append("TL overlay sources point at a dead tunnel - run "
+                            "livestudio_repoint.py --apply")
+        if omode.get("mode") == "mixed":
+            warnings.append(f"TL overlay sources are mixed ({omode['localhost']} localhost / "
+                            f"{omode['tunnel']} tunnel) - run livestudio_repoint.py --apply --localhost")
 
     def tl_check() -> dict:
         out = {"cdp": False, "studio": False, "go_live_button": False}
@@ -620,7 +655,7 @@ async def golive_readiness():
         warnings.append("TL Studio has no 'Lets Go LIVE' button visible - check the app state")
 
     return JSONResponse({"ready": not blockers, "blockers": blockers, "warnings": warnings,
-                         "obs": obs, "tl": tl})
+                         "obs": obs, "tl": tl, "overlay_mode": omode})
 
 
 @app.post("/api/golive")

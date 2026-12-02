@@ -475,10 +475,33 @@ foreach ($b in $browserJobs) {
 }
 
 if ($Mode -eq 'stream' -and -not $NoTikTok) {
-    # TikTok LIVE Studio is the TikTok encoder; the overlays reach it as Link
-    # sources pointing at the tunnel the step above just created.
+    # TikTok LIVE Studio is the TikTok encoder AND has to be drivable by the
+    # Command Center (scene switching, GO LIVE from the backend), so it must be
+    # started with its debug port. Opening the plain exe gives a TL the dashboard
+    # can see but not control - launch-debug.ps1 adds --remote-debugging-port.
+    # Streamer-Mode already runs elevated, so the child inherits it (no UAC).
     if (Test-Path $LS_EXE) {
-        Start-IfNeeded -Label 'TikTok LIVE Studio' -Exe $LS_EXE -Predicate $lsPred
+        $launchDebug = Join-Path $TIKTOK_DIR 'launch-debug.ps1'
+        $lsProc = Get-Process -Name 'TikTok LIVE Studio' -ErrorAction SilentlyContinue | Select-Object -First 1
+        $cdpUp = $false
+        try { $null = Invoke-RestMethod 'http://127.0.0.1:9222/json/version' -TimeoutSec 2; $cdpUp = $true } catch { }
+        if ($lsProc -and $cdpUp) {
+            Write-Log 'FOUND TikTok LIVE Studio (debug port up)'
+        } elseif ($lsProc) {
+            if ($DryRun) { Write-Log 'DRY   would relaunch TikTok LIVE Studio with the debug port' }
+            elseif (Test-Path $launchDebug) {
+                Write-Log 'TikTok LIVE Studio running without CDP - relaunching for the Command Center'
+                Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', "`"$launchDebug`"") -WindowStyle Hidden | Out-Null
+            }
+        } else {
+            if ($DryRun) { Write-Log 'DRY   would launch TikTok LIVE Studio with the debug port' }
+            elseif (Test-Path $launchDebug) {
+                Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', "`"$launchDebug`"", '-NoRestart') -WindowStyle Hidden | Out-Null
+                Write-Log 'START TikTok LIVE Studio (debug/CDP)'
+            } else {
+                Start-IfNeeded -Label 'TikTok LIVE Studio' -Exe $LS_EXE -Predicate $lsPred
+            }
+        }
     } else {
         Warn "TikTok LIVE Studio not found at $LS_EXE"
     }
