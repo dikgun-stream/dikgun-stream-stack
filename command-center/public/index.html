@@ -79,6 +79,7 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
       <button onclick="api('tl/camera',{action:'remove'})">Remove facecam</button>
       <button onclick="api('tunnel/refresh',{})">↻ Refresh tunnel</button>
       <label class="ori" style="margin-left:6px"><input type="checkbox" id="tl-ka" onchange="api('tl/keepalive',{on:this.checked})"> keep-alive</label>
+      <label class="ori" style="margin-left:6px"><input type="checkbox" id="tl-sync" onchange="api('tl/sync',{on:this.checked})"> follow OBS scene</label>
     </div>
   </section>
 

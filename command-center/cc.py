@@ -355,7 +355,8 @@ def _load_state() -> dict:
 def _save_state() -> None:
     try:
         STATE_FILE.write_text(json.dumps({"supervise": SUPERVISE["on"],
-                                          "keepalive": KEEPALIVE["on"]}, indent=2),
+                                          "keepalive": KEEPALIVE["on"],
+                                          "sync": SYNC["on"]}, indent=2),
                               encoding="utf-8")
     except Exception:
         pass
@@ -363,6 +364,10 @@ def _save_state() -> None:
 
 GOLIVE_STATE: dict = {"running": False, "steps": []}
 KEEPALIVE: dict = {"on": bool(_load_state().get("keepalive", False)), "last": None}
+# Scene sync: follow OBS's program scene in LIVE Studio. The TikTok camera clip
+# is per-scene, so this is what keeps the facecam correct while streaming.
+SYNC: dict = {"on": bool(_load_state().get("sync", False)), "last_obs": None,
+              "last_tl": None, "switches": 0}
 # The deck's buttons are website actions against the overlay server on :7475,
 # so when that process dies every deck key silently does nothing. The dashboard
 # supervises the local services that have no window and no auto-start.
@@ -394,6 +399,35 @@ def _start_shim() -> bool:
         return True
     except Exception:
         return False
+
+
+async def _scene_sync_loop():
+    """Poll OBS's program scene and mirror it in LIVE Studio (linked scenes)."""
+    client = None
+    task = None
+    while True:
+        await asyncio.sleep(3)
+        if not SYNC["on"]:
+            continue
+        try:
+            if client is None or task is None or task.done():
+                client = obs_client.OBSClient(OBS_WS, password=overlay_server.obs_password())
+                task = asyncio.create_task(client.run())
+                await asyncio.sleep(0.8)
+            if not client.connected:
+                continue
+            cur = await client.request("GetCurrentProgramScene", {})
+            name = cur.get("currentProgramSceneName")
+            if not name or name == SYNC["last_obs"]:
+                continue
+            SYNC["last_obs"] = name
+            ok = await asyncio.to_thread(tl_switch_scene, name)
+            if ok:
+                SYNC["switches"] += 1
+                SYNC["last_tl"] = name
+        except Exception:
+            client = None
+            task = None
 
 
 async def _supervise_loop():
@@ -1095,24 +1129,19 @@ async def stack_start():
     return JSONResponse(await asyncio.to_thread(run))
 
 
-# --------------------------------------------------------------------- static
+@app.post("/api/tl/sync")
+async def tl_sync(b: dict):
+    """Mirror OBS's program scene in LIVE Studio (keeps the facecam clip right)."""
+    SYNC["on"] = bool(b.get("on"))
+    _save_state()
+    return JSONResponse({"ok": True, "on": SYNC["on"], "switches": SYNC["switches"],
+                         "last": SYNC["last_tl"]})
 
-PUBLIC = HERE / "public"
 
-
-@app.get("/")
-async def index():
-    return FileResponse(PUBLIC / "index.html")
-
-
-@app.get("/{path:path}")
-async def static_or_404(path: str):
-    if path.startswith("api/"):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    target = (PUBLIC / path).resolve()
-    if target.is_file() and str(target).startswith(str(PUBLIC.resolve())):
-        return FileResponse(target)
-    return FileResponse(PUBLIC / "index.html")
+@app.get("/api/tl/sync")
+async def tl_sync_status():
+    return JSONResponse({"on": SYNC["on"], "obs_scene": SYNC["last_obs"],
+                         "tl_scene": SYNC["last_tl"], "switches": SYNC["switches"]})
 
 
 @app.post("/api/tl/keepalive")
@@ -1135,6 +1164,27 @@ async def supervise(b: dict):
 async def _startup():
     asyncio.create_task(_keepalive_loop())
     asyncio.create_task(_supervise_loop())
+    asyncio.create_task(_scene_sync_loop())
+
+
+# --------------------------------------------------------------------- static
+
+PUBLIC = HERE / "public"
+
+
+@app.get("/")
+async def index():
+    return FileResponse(PUBLIC / "index.html")
+
+
+@app.get("/{path:path}")
+async def static_or_404(path: str):
+    if path.startswith("api/"):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    target = (PUBLIC / path).resolve()
+    if target.is_file() and str(target).startswith(str(PUBLIC.resolve())):
+        return FileResponse(target)
+    return FileResponse(PUBLIC / "index.html")
 
 
 if __name__ == "__main__":
