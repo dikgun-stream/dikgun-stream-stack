@@ -467,6 +467,102 @@ async def obs_stream(b: dict):
     return JSONResponse({"ok": r.get("ok"), "output": target, "detail": r})
 
 
+OBS_EXE = Path(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe")
+
+
+@app.post("/api/obs/launch")
+async def obs_launch():
+    """Start OBS with the DikGun profile/collection (no elevation needed)."""
+    if not OBS_EXE.is_file():
+        return JSONResponse({"ok": False, "error": f"OBS not found at {OBS_EXE}"})
+    if process_running("obs64"):
+        return JSONResponse({"ok": True, "already": True})
+    try:
+        subprocess.Popen([str(OBS_EXE), "--disable-shutdown-check",
+                          "--profile", "Untitled", "--collection", "DikGun"],
+                         cwd=str(OBS_EXE.parent),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return JSONResponse({"ok": True, "started": True})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:140]})
+
+
+@app.post("/api/tl/launch")
+async def tl_launch():
+    """Launch/relaunch TikTok LIVE Studio with the CDP port (may need UAC)."""
+    ps1 = REPO / "tiktok" / "launch-debug.ps1"
+    if not ps1.is_file():
+        return JSONResponse({"ok": False, "error": "launch-debug.ps1 missing"})
+    try:
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                          "-File", str(ps1)],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return JSONResponse({"ok": True, "started": True,
+                             "note": "accept the UAC prompt if it appears; check readiness in ~30s"})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:140]})
+
+
+@app.post("/api/tl/verify-overlays")
+async def tl_verify_overlays():
+    """Do TL's Link sources actually RENDER from their current host?
+
+    Switches to GAME_Tarkov, screenshots the portrait preview and measures the
+    regions the overlays occupy. Blank regions on localhost = the app is not
+    loading 127.0.0.1 pages, and the fix is livestudio_repoint.py --apply
+    (tunnel mode). Returns the per-region numbers so it is measurable, not a
+    guess."""
+    import livestudio_mirror as mirror
+    import livestudio_dump_scenes as dump
+    import lsshot
+
+    def run() -> dict:
+        st = dump.tl_scenes()
+        scene = next((s for s in st if str(s.get("name")) == "GAME_Tarkov"), None)
+        if not scene:
+            return {"ok": False, "error": "no GAME_Tarkov TL scene"}
+        sid = str(scene.get("id"))
+        r = ls.run(f"try{{ await {ls.SERVICE}.source.updateCurrScene({json.dumps(sid)}); return 'ok'; }}"
+                   f"catch(e){{ return String(e); }}")
+        if str(r.get("value")) != "ok":
+            return {"ok": False, "error": "could not switch TL to GAME_Tarkov (stale id?)"}
+        time.sleep(8)
+        expr = ("(() => { const out=[]; for (const e of document.querySelectorAll('canvas')) {"
+                "const b=e.getBoundingClientRect(); if (b.width>60&&b.height>60) out.push({x:Math.round(b.left),y:Math.round(b.top),w:Math.round(b.width),h:Math.round(b.height)});} return out; })()")
+        raw = ls.eval_probe(expr).get("value")
+        rects = json.loads(raw) if isinstance(raw, str) else (raw or [])
+        rect = next((x for x in rects if x["h"] > x["w"]), None)
+        if not rect:
+            return {"ok": False, "error": "no portrait preview (TL not in studio view)"}
+        png = Path(os.environ["TEMP"]) / "tl_verify_overlays.png"
+        if not asyncio.run(lsshot._capture(rect, png)):
+            return {"ok": False, "error": "screenshot failed"}
+        from PIL import Image
+        import numpy as np
+        a = np.asarray(Image.open(png).convert("RGB")).astype(float)
+        h, w, _ = a.shape
+        # regions in canvas fractions: chat/input bottom-left, alerts top-left
+        regions = {
+            "chat_bottom_left": a[int(h * 0.55):int(h * 0.75), 0:int(w * 0.45)],
+            "input_bottom_left": a[int(h * 0.68):int(h * 0.80), 0:int(w * 0.32)],
+            "alerts_top_left": a[0:int(h * 0.12), 0:int(w * 0.30)],
+        }
+        out = {name: round(float((np.asarray(reg, dtype=float).max(axis=2) > 60).mean() * 100), 2)
+               for name, reg in regions.items()}
+        rendered = any(v > 0.5 for v in out.values())
+        return {"ok": True, "rendered": rendered, "regions_lit_pct": out,
+                "overlay_mode": overlay_url_mode(),
+                "verdict": ("overlays render - host is fine" if rendered else
+                            "overlay regions are blank - flip to tunnel mode: "
+                            "python tiktok/livestudio_repoint.py --apply")}
+
+    try:
+        res = await asyncio.to_thread(run)
+        return JSONResponse(res)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:160]})
+
+
 @app.post("/api/obs/replay")
 async def obs_replay(b: dict):
     """Replay buffer: start/stop the rolling buffer, or save a clip to disk."""

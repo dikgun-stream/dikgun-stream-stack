@@ -50,6 +50,7 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div class="row"><span>replay buffer</span><span id="obs-rb" class="pill">…</span></div>
     <div><select id="obs-scene-pick" style="width:70%"></select>
          <button onclick="api('obs/scene',{name:sel('#obs-scene-pick').value})">Switch</button></div>
+    <div><button onclick="api('obs/launch',{})">▶ Start OBS</button></div>
     <div>
       <button onclick="api('obs/vcam',{on:true})">VCam on</button>
       <button onclick="api('obs/vcam',{on:false})">VCam off</button>
@@ -72,6 +73,8 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
          <button onclick="api('scene/both',{name:sel('#tl-scene-pick').value})">Switch OBS+TL</button></div>
     <div>
       <button onclick="api('tl/relaunch',{})">↻ Relaunch TL</button>
+      <button onclick="api('tl/launch',{})">▶ Launch TL (UAC)</button>
+      <button onclick="verifyOverlays()">✔ Verify overlays render</button>
       <button onclick="api('tunnel/refresh',{})">↻ Refresh tunnel</button>
       <label class="ori" style="margin-left:6px"><input type="checkbox" id="tl-ka" onchange="api('tl/keepalive',{on:this.checked})"> keep-alive</label>
     </div>
@@ -203,6 +206,12 @@ async function refresh(){
     el('procs').textContent=Object.entries(s.processes||{}).map(([k,v])=>k.replace(/_/g,' ')+':'+(v?'✓':'✗')).join('  ');
     fillScenes();
   }catch(e){ logLine('refresh: '+e); }
+}
+async function verifyOverlays(){
+  logLine('verifying TL overlay rendering (switches to GAME_Tarkov, ~10s)...');
+  const r = await fetch('/api/tl/verify-overlays',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const j = await r.json();
+  logLine('overlay verify: '+JSON.stringify(j).slice(0,300));
 }
 async function checkReady(){
   const r = await fetch('/api/golive/readiness');
