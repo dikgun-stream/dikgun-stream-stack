@@ -172,12 +172,15 @@ def apply_scene(scene_name: str, scene_id: str, template: dict, remove: bool) ->
     # (measured: single apply -> slot mean 1.5, re-apply -> 96.7).
     time.sleep(2.5)
     geo = mirror.apply_geometry(cam_id, item, PORTRAIT_CANVAS, native=(PROGRAM_W, PROGRAM_H))
-    # The virtual camera device opens slowly: keep re-applying the transform and
-    # checking the slot until it lights up (measured: black for the first
-    # seconds, then ~96 mean once the device has opened).
-    for attempt in range(6):
+    # The camera can stay black until the source is touched after the device
+    # opened. Re-apply the SAME transform (recomputing it each pass lets the
+    # preview size drift and the retry never converges - measured).
+    tf = _current_transform(cam_id)
+    for attempt in range(8):
         time.sleep(3)
-        mirror.apply_geometry(cam_id, item, PORTRAIT_CANVAS, native=(PROGRAM_W, PROGRAM_H))
+        if tf:
+            ls.run(f"try{{ await {S}.source.updateSourceTransform({json.dumps(cam_id)}, "
+                   f"{json.dumps(tf)}, true, false); return 'ok'; }}catch(e){{ return String(e); }}")
         b = _slot_brightness()
         if b is not None and b > 40:
             break
@@ -187,6 +190,22 @@ def apply_scene(scene_name: str, scene_id: str, template: dict, remove: bool) ->
     slot = _slot_brightness()
     note = f"slot {slot:.0f}" if slot is not None else "slot n/a"
     return True, f"camera {geo}, {len(overlays)} overlay(s) on top, {note}"
+
+
+def _current_transform(cam_id: str) -> dict | None:
+    """The transform the geometry pass just wrote (locked in for the retries)."""
+    r = ls.run(f"const s = await {S}.source.getCurrentSceneSourceParamsSnapshot() || [];"
+               f"const c = s.find(x => x.type === 'camera' && x.id === {json.dumps(cam_id)});"
+               f"return c ? JSON.stringify(c.transform) : null;")
+    v = r.get("value")
+    if isinstance(v, str):
+        try:
+            tf = json.loads(v)
+            tf.pop("fixed_edge", None)
+            return tf
+        except json.JSONDecodeError:
+            return None
+    return None
 
 
 def _slot_brightness() -> float | None:

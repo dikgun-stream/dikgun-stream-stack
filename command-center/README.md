@@ -51,6 +51,26 @@ POST /api/stack/start            overlay server + relay + shim + tunnel
 POST /api/tunnel/refresh         new cloudflared quick tunnel
 ```
 
+## Facecam on TikTok (OBS Virtual Camera)
+
+OBS owns the physical webcam, so TL cannot open it. `tiktok\livestudio_camera_from_obs.py`
+puts a TL camera source in each TikTok scene that points at **OBS Virtual Camera**
+and clips the program's landscape camera rectangle into the portrait slot
+(0,1297 1080x623). One camera consumer, no second OBS instance.
+
+- Dashboard: TL card -> **Enable facecam** / **Remove facecam**; GO LIVE has a
+  facecam checkbox that prepares the camera for the selected TikTok scene.
+- Enable the OBS Virtual Camera first (OBS -> Start Virtual Camera); readiness
+  warns if the scenes use the camera but the vcam is off.
+- Each scene's clip matches THAT scene's landscape camera position, so the
+  TikTok camera is only correct while OBS shows the same scene - use
+  **Switch OBS+TL** rather than switching them independently.
+- Scenes whose landscape camera is hidden (GAME_Tarkov, screen-only scenes)
+  are skipped by design.
+- The virtual camera device opens slowly: the tool re-applies the locked
+  transform and verifies the slot until it renders (black first few seconds is
+  normal).
+
 ## Overlay hosting: the tunnel is required
 
 MEASURED 2026-12-02: TikTok LIVE Studio does **not** load `http://127.0.0.1`
