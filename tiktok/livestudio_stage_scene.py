@@ -46,6 +46,9 @@ import lsclient as ls  # noqa: E402
 S = ls.SERVICE
 PW, PH = 387, 688          # TL preview attribute space measured in studio view
 CANVAS_W, CANVAS_H = 1080, 1920
+# addSource() divides the descriptor transform by (PW / CANVAS_W): pass canvas-space
+# numbers and they must be pre-multiplied by this factor to land where intended.
+DESC_FACTOR = CANVAS_W / PW
 GAME_BAND_H = 1300          # same split as the OBS vertical canvas
 STORE = Path(os.environ["APPDATA"]) / "TikTok LIVE Studio" / "TTStore" / "services.json"
 STATE_FILE = HERE / "tiktok-overlays.json"
@@ -232,9 +235,10 @@ def main(argv=None) -> int:
     # portrait band: crop the 1920 frame to the 1080x1300 aspect, fill 1080x1300
     crop_w = round(1080 * (1080 / GAME_BAND_H))          # 897 px wide slice
     crop_lr = round((1920 - crop_w) / 2)                  # centred
-    scale = PW / crop_w
-    tf = {"translateX": -crop_lr * scale, "translateY": 0, "rotateAngle": 0,
-          "scaleX": scale, "scaleY": scale, "flipH": False, "flipV": False,
+    scale = CANVAS_W / crop_w          # canvas units: fill the portrait width
+    tf = {"translateX": -crop_lr * scale * DESC_FACTOR, "translateY": 0, "rotateAngle": 0,
+          "scaleX": scale * DESC_FACTOR, "scaleY": scale * DESC_FACTOR,
+          "flipH": False, "flipV": False,
           "size": {"cx": 1920, "cy": 1080}, "preview_cx": PW, "preview_cy": PH}
     clip = {"x": crop_lr, "y": 0, "z": 1920 - crop_lr - crop_w, "w": 0}
     payload = {"captureMethod": "custom", "windowClass": win.get("CLASS"),
@@ -253,24 +257,40 @@ def main(argv=None) -> int:
                 remove_source(x["id"], 0)
         cx0, cy0 = round(cam["x"]), round(cam["y"])
         cw, ch = round(cam["w"]), round(cam["h"])
-        cscale = PW / cw
-        band_h = ch * cscale
-        ty = (CANVAS_H - (band_h / PH * CANVAS_H)) / CANVAS_H * PH - cy0 * cscale
-        ctf = {"translateX": -cx0 * cscale, "translateY": ty, "rotateAngle": 0,
-               "scaleX": cscale, "scaleY": cscale, "flipH": False, "flipV": False,
+        cscale = CANVAS_W / cw
+        ty = (CANVAS_H - ch * cscale) - cy0 * cscale      # bottom-aligned
+        ctf = {"translateX": -cx0 * cscale * DESC_FACTOR, "translateY": ty * DESC_FACTOR,
+               "rotateAngle": 0, "scaleX": cscale * DESC_FACTOR, "scaleY": cscale * DESC_FACTOR,
+               "flipH": False, "flipV": False,
                "size": {"cx": 1920, "cy": 1080}, "preview_cx": PW, "preview_cy": PH}
         cclip = {"x": cx0, "y": cy0, "z": 1920 - cx0 - cw, "w": 1080 - cy0 - ch}
-        cid = add_source({"name": "DSH OBS Cam", "type": "camera", "track": 0,
-                          "payload": {"deviceId": "OBS Virtual Camera", "name": "OBS Virtual Camera",
-                                      "width": 1920, "height": 1080, "format": 3, "rate": 60},
-                          "transform": ctf, "clip": cclip, "visible": True})
-        print(f"  facecam: {'ok' if cid else 'FAILED'} (clip {cw}x{ch})")
-        # the virtual-camera device opens late: wake it until the slot renders
-        if cid:
-            for _ in range(5):
-                time.sleep(2.5)
-                ls.run(f"try{{ await {S}.source.updateSourceTransform({json.dumps(cid)}, "
-                       f"{json.dumps(ctf)}, true, false); return 'ok'; }}catch(e){{ return String(e); }}")
+        # The virtual-camera device opens late. NEVER touch the transform to
+        # warm it up: updateSourceTransform() on a camera source is accepted and
+        # then silently RESETS its clip (measured: clip 1416,24,24,786 -> 0,0,0,0,
+        # scale 0.81 -> 1), which makes the camera cover the whole canvas with the
+        # OBS program - that is why TL looked like a full-screen inventory.
+        # Re-ADD the source instead; the descriptor geometry sticks.
+        cid = None
+        for attempt in range(3):
+            for x in snapshot():
+                if x["t"] == "camera":
+                    remove_source(x["id"], 0)
+            cid = add_source({"name": "DSH OBS Cam", "type": "camera", "track": 0,
+                              "payload": {"deviceId": "OBS Virtual Camera",
+                                          "name": "OBS Virtual Camera",
+                                          "width": 1920, "height": 1080, "format": 3, "rate": 60},
+                              "transform": ctf, "clip": cclip, "visible": True})
+            if not cid:
+                break
+            # give the device time to open, then verify the geometry survived
+            for _ in range(4):
+                time.sleep(2.0)
+                cur = next((x for x in snapshot() if x["t"] == "camera"), None)
+                if cur and (cur.get("clip") or {}).get("x", 0) > 0:
+                    break
+        cur = next((x for x in snapshot() if x["t"] == "camera"), None)
+        kept = bool(cur and (cur.get("clip") or {}).get("x", 0) > 0)
+        print(f"  facecam: {'ok' if cid and kept else 'FAILED'} (clip {cw}x{ch}, geometry kept={kept})")
     else:
         print("  facecam: no visible camera in the OBS program")
 
