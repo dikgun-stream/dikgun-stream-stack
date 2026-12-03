@@ -282,9 +282,23 @@ def stage(ns: dict, game: str = "", camera: bool = True, launch: bool = True) ->
             tun = tunnel_status() or {}
             sync = sync_overlay_urls(str(tun.get("url") or ""), str(tun.get("token") or ""))
             rec("Overlays point at the live tunnel", sync.get("ok"), sync.get("detail") or "")
-            if camera:
-                # full portrait staging: game capture geometry, facecam, overlay
-                # hosts, feed removal and the preview toggle, all in one tool
+            # Only rebuild the scene when it is actually missing its content.
+            # A restored/working scene (the user's original arrangement) must be
+            # left alone: the staging tool would re-create game/camera sources
+            # and overwrite geometry that is already correct.
+            have_game = False
+            try:
+                import lsclient as _ls
+                snap = _ls.eval_probe("const s = await " + _ls.SERVICE +
+                                      ".source.getCurrentSceneSourceParamsSnapshot() || [];"
+                                      "return JSON.stringify(s.map(x => x.type));")
+                types = snap.get("value")
+                have_game = isinstance(types, str) and '"game"' in types
+            except Exception:  # noqa: BLE001
+                have_game = False
+            if have_game:
+                rec("TikTok scene content", True, "already present - left untouched")
+            elif camera:
                 cam = run_tool(REPO, "livestudio_stage_scene.py",
                                ["--scene", scene, "--game", game_exe(scene)], timeout=300)
                 rec("TikTok portrait scene staged", cam.get("ok"), cam.get("detail") or "")
