@@ -729,6 +729,35 @@ if ($DryRun) {
     }
 }
 
+# --- 4b. stage the stream: OBS + LIVE Studio scenes, overlays, facecam -------
+# Stream mode should leave the user one button away from going live. The
+# Command Center does the staging (it owns the OBS/TL/tunnel knowledge); this
+# script only waits for it and reports the checklist.
+if ($Mode -eq 'stream' -and -not $DryRun) {
+    $stageOk = $false
+    for ($i = 0; $i -lt 15 -and -not $stageOk; $i++) {
+        try {
+            $null = Invoke-RestMethod -Uri 'http://127.0.0.1:7477/api/status' -TimeoutSec 3
+            $stageOk = $true
+        } catch { Start-Sleep -Seconds 2 }
+    }
+    if ($stageOk) {
+        try {
+            $body = @{ camera = $true; launch = $true } | ConvertTo-Json
+            $stage = Invoke-RestMethod -Uri 'http://127.0.0.1:7477/api/streammode/start' -Method Post `
+                -Body $body -ContentType 'application/json' -TimeoutSec 600
+            foreach ($s in $stage.steps) {
+                $tag = if ($s.ok) { 'OK  ' } else { 'FAIL' }
+                Write-Log ("STAGE {0} {1}  {2}" -f $tag, $s.name, $s.detail)
+            }
+            if ($stage.ready) { Write-Log 'STREAM MODE staged: only GO LIVE remains' }
+            else { Warn 'STREAM MODE staged with failures - check the STAGE lines above' }
+        } catch { Warn ("stream staging failed: " + $_.Exception.Message) }
+    } else {
+        Warn 'Command Center did not answer - skipped the staging step'
+    }
+}
+
 # --- 5. icons last (least important, most likely to be re-shown)
 if ($Mode -eq 'stream') { Set-DesktopIcons $false }
 else { Write-Log 'dev mode: leaving desktop icons alone' }

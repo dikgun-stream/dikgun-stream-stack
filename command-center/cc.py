@@ -1199,6 +1199,48 @@ async def _startup():
     asyncio.create_task(_scene_sync_loop())
 
 
+class StreamModeBody(BaseModel):
+    game: str = ""            # scene name; auto-detected from the running game when empty
+    camera: bool = True       # stage the OBS-cam facecam in the TikTok scene
+    launch: bool = True       # start OBS / LIVE Studio when they are not running
+
+
+def _sync_coro(fn):
+    """Run an async helper from the staging thread body."""
+    def call(*args, **kwargs):
+        return asyncio.run(fn(*args, **kwargs))
+    return call
+
+
+@app.post("/api/streammode/start")
+async def streammode_start(b: StreamModeBody):
+    """STREAM MODE: stage every component so only GO LIVE remains.
+
+    OBS on the game's scene, backend services up, LIVE Studio running/in studio
+    view/on the same scene with the tunnel overlays and the facecam staged."""
+    import streammode
+    ns = {
+        "obs_status": _sync_coro(obs_status),
+        "obs_request": _sync_coro(obs_request),
+        "process_running": process_running,
+        "simple_health": simple_health,
+        "start_overlay": _start_overlay_server,
+        "start_shim": _start_shim,
+        "tunnel_status": tunnel_status,
+        "all_status": _sync_coro(all_status),
+        "overlay_url_mode": overlay_url_mode,
+        "tl_switch_scene": tl_switch_scene,
+        "OBS_EXE": OBS_EXE,
+        "OVERLAY": OVERLAY,
+        "REPO": REPO,
+    }
+    try:
+        res = await asyncio.to_thread(streammode.stage, ns, b.game, b.camera, b.launch)
+        return JSONResponse(res)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:200]})
+
+
 # --------------------------------------------------------------------- static
 
 PUBLIC = HERE / "public"

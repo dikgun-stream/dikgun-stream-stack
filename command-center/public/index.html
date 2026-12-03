@@ -158,6 +158,7 @@ input[type=text]{background:#0d1117;color:var(--txt);border:1px solid var(--line
     <div id="ready-line" class="ori">readiness: <button onclick="checkReady()">check</button></div>
     <div>
       <button class="go" onclick="unifiedGo()">🚀 GO LIVE</button>
+        <button class="go" style="margin-right:8px" onclick="streamMode()">🎬 STREAM MODE</button>
       <button class="stop" onclick="stopAll()">■ STOP EVERYTHING</button>
     </div>
   </section>
@@ -250,6 +251,16 @@ async function unifiedGo(){
     steps.innerHTML=j.steps.map(x=>`<div class="${x.state}">${x.state==='done'?'✓':'·'} ${x.name} ${x.detail?('— '+JSON.stringify(x.detail).slice(0,110)):''}</div>`).join('');
     if(!j.running){ clearInterval(t); refresh(); }
   },1200);
+}
+async function streamMode(){
+  logLine('🎬 STREAM MODE - staging OBS, LIVE Studio, overlays and facecam...');
+  try{
+    const r = await fetch('/api/streammode/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({camera:true,launch:true})});
+    const j = await r.json();
+    (j.steps||[]).forEach(s => logLine((s.ok?'  OK  ':'  FAIL ')+s.name+(s.detail?' - '+s.detail:'')));
+    logLine(j.ready ? ('READY - only GO LIVE remains. '+(j.next||'')) : 'NOT READY: fix the failed step above.');
+    refresh();
+  }catch(e){ logLine('stream mode failed: '+e); }
 }
 async function stopAll(){
   logLine('■ STOP EVERYTHING');
