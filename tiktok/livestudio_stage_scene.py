@@ -205,6 +205,36 @@ def main(argv=None) -> int:
     if args.dry_run:
         return 0
 
+    # NEVER rebuild a scene that already has a working capture: the user's own
+    # arrangement (restored from backup) must survive a STREAM MODE press. A
+    # "working" game source is one with the TL Texture payload.
+    working = [x for x in srcs
+               if x["t"] == "game" and str((x.get("p") or {}).get("captureType")) == "Texture"]
+    if working:
+        print(f"  already staged ({working[0]['n']}) - leaving the scene untouched")
+        fixed = 0
+        for x in srcs:
+            if x["t"] != "browser" or not base or not token:
+                continue
+            url = str(x.get("u") or "")
+            if "/o/" not in url:
+                continue
+            page = url.split("/o/", 1)[1].split("/", 1)[-1]
+            new = f"{base}/o/{token}/{page}"
+            if new == url:
+                continue
+            q = dict(x.get("p") or {})
+            q["url"] = new
+            js = ("try{ const r = await " + S + ".source.updateSource(" + json.dumps(x["id"]) +
+                  ", {payload: " + json.dumps(q) + "}); return JSON.stringify(r); }"
+                  "catch(e){ return '{\"result\":false}'; }")
+            v = eval_js(js)
+            if isinstance(v, dict) and v.get("result"):
+                fixed += 1
+        print(f"  overlay hosts refreshed: {fixed}")
+        print("  preview on:", ensure_preview_on())
+        return 0
+
     # ---- overlays: fix their host in place (keep the pages loaded) ----------
     for x in srcs:
         if x["t"] != "browser":

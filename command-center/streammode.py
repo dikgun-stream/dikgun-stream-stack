@@ -91,10 +91,14 @@ def enter_studio() -> dict:
         except Exception:  # noqa: BLE001
             return ""
 
-    for _ in range(4):
+    # A cold launch can take 60-90s before the studio UI exists; wait for it
+    # instead of declaring failure while the app is still booting.
+    for _ in range(12):
         if rebuild.ensure_studio_view():
             return {"ok": True}
         txt = body_text()
+        if "Add source" in txt:
+            return {"ok": True}
         # fresh store: LIVE Studio shows its onboarding wizard before the studio
         for label in ("Skip setup", "Get started", "Lets Go LIVE", "Go LIVE"):
             if label.lower() not in txt.lower():
@@ -114,7 +118,7 @@ def enter_studio() -> dict:
                 gl.click(c["x"], c["y"])
                 time.sleep(4)
             break
-        time.sleep(2)
+        time.sleep(5)
     return {"ok": rebuild.ensure_studio_view()}
 
 
@@ -279,9 +283,10 @@ def stage(ns: dict, game: str = "", camera: bool = True, launch: bool = True) ->
         rec("LIVE Studio in Studio view", studio.get("ok"), studio.get("detail") or "")
         if studio.get("ok"):
             rec("LIVE preview enabled", ensure_preview_on())
-            tun = tunnel_status() or {}
-            sync = sync_overlay_urls(str(tun.get("url") or ""), str(tun.get("token") or ""))
-            rec("Overlays point at the live tunnel", sync.get("ok"), sync.get("detail") or "")
+        tun = tunnel_status() or {}
+        sync = sync_overlay_urls(str(tun.get("url") or ""), str(tun.get("token") or ""))
+        rec("Overlays point at the live tunnel", sync.get("ok"), sync.get("detail") or "")
+        if studio.get("ok"):
             # Only rebuild the scene when it is actually missing its content.
             # A restored/working scene (the user's original arrangement) must be
             # left alone: the staging tool would re-create game/camera sources
@@ -301,7 +306,8 @@ def stage(ns: dict, game: str = "", camera: bool = True, launch: bool = True) ->
             elif camera:
                 cam = run_tool(REPO, "livestudio_stage_scene.py",
                                ["--scene", scene, "--game", game_exe(scene)], timeout=300)
-                rec("TikTok portrait scene staged", cam.get("ok"), cam.get("detail") or "")
+                detail = cam.get("detail") or ""
+                rec("TikTok portrait scene staged", cam.get("ok"), detail)
                 try:
                     obs_request("StartVirtualCam")
                 except Exception:  # noqa: BLE001
