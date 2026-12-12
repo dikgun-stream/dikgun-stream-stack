@@ -93,3 +93,10 @@ discord-multistream/research/cache*/
 _archive/
 discord-multistream/deck/*.exe
 command-center/state.json
+
+# dikgun-studio (desktop app)
+dikgun-studio/node_modules/
+dikgun-studio/dist/
+dikgun-studio/src-tauri/target/
+dikgun-studio/src-tauri/gen/
+

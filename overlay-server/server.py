@@ -350,27 +350,57 @@ def _deck_fire(action: str) -> None:
 
 
 async def _deck_run(action: str) -> None:
-    """Execute one deck action - the same HTTP calls Deck-Action.ps1 made."""
+    """Execute one deck action.
+
+    Stream-control buttons forward to the Command Center (:7477) - the same
+    backend DikGun Studio (the desktop app) drives - so a deck press and an app
+    click behave identically:
+      golive     -> unified GO LIVE (Twitch H + TikTok)
+      stop/panic -> stop everything
+      prep       -> TikTok pre-live panel with the title
+      streammode -> STREAM MODE staging (starts/stages the stack, never closes
+                    windows - the old behaviour lived in devmode/restore)
+      tiktok     -> TikTok pre-live panel
+      tiktokgo   -> TikTok GO LIVE
+      tiktokstop -> close the TikTok panel
+    """
     import aiohttp
     base = "http://127.0.0.1:7475"
+    cc = "http://127.0.0.1:7477"
     try:
         async with aiohttp.ClientSession() as session:
-            async def post(path: str, body: dict | None = None) -> None:
-                async with session.post(base + path, json=body or {},
-                                        timeout=aiohttp.ClientTimeout(total=15)) as r:
+            async def post(url: str, body: dict | None = None, timeout: int = 600) -> None:
+                async with session.post(url, json=body or {},
+                                        timeout=aiohttp.ClientTimeout(total=timeout)) as r:
                     if r.status >= 400:
-                        log.warning("deck %s: %s -> %s", action, path, r.status)
+                        log.warning("deck %s: %s -> %s", action, url, r.status)
+
+            async def cc_post(path: str, body: dict, timeout: int = 600) -> None:
+                await post(cc + path, body, timeout)
 
             if action == "golive":
-                await post("/api/live", {"action": "start", "prep": True, "tiktok": True})
+                await cc_post("/api/golive", {
+                    "obs_scene": "", "tl_scene": "",
+                    "twitch": {"h": True, "v": False},
+                    "youtube": {"h": False, "v": False},
+                    "tiktok": True, "camera": True, "title": "DikGun LIVE",
+                })
             elif action == "stop":
-                await post("/api/live", {"action": "stop", "prep": False})
-            elif action == "prep":
-                await post("/api/prep")
+                await cc_post("/api/golive/stop-all", {})
             elif action == "panic":
-                await post("/api/panic")
+                await cc_post("/api/golive/stop-all", {})
+            elif action == "prep":
+                await cc_post("/api/tl/golive/prepare", {"title": "DikGun LIVE"})
+            elif action == "streammode":
+                await cc_post("/api/streammode/start", {"camera": True, "launch": True})
+            elif action == "tiktok":
+                await cc_post("/api/tl/golive/prepare", {"title": "DikGun LIVE"})
+            elif action == "tiktokgo":
+                await cc_post("/api/tl/golive/start", {})
+            elif action == "tiktokstop":
+                await cc_post("/api/tl/golive/close", {})
             elif action == "hint":
-                await post("/api/hints/reveal")
+                await post(base + "/api/hints/reveal")
             elif action == "mic":
                 async with session.get(base + "/api/obs/audio",
                                        timeout=aiohttp.ClientTimeout(total=15)) as r:
@@ -380,19 +410,13 @@ async def _deck_run(action: str) -> None:
                 mic = next((x for x in audio.get("sources", [])
                             if x.get("name") == "Mic/Aux"), None)
                 if mic:
-                    await post("/api/obs/audio",
+                    await post(base + "/api/obs/audio",
                                {"source": "Mic/Aux", "muted": not mic.get("muted")})
-            elif action == "tiktok":
-                await post("/api/tiktok/live", {"action": "panel"})
-            elif action == "tiktokgo":
-                await post("/api/tiktok/live", {"action": "start", "confirm": True})
-            elif action == "tiktokstop":
-                await post("/api/tiktok/live", {"action": "stop", "confirm": True})
             elif action == "dashboard":
-                _deck_open_browser(base + "/", "dashboard")
+                _deck_open_dashboard()
             elif action == "chat":
                 _deck_open_browser(base + "/chatroom", "chat")
-            elif action in ("streammode", "devmode", "restore"):
+            elif action in ("devmode", "restore"):
                 _deck_run_streamer_mode(action)
     except Exception as exc:  # noqa: BLE001
         log.warning("deck %s failed: %s", action, exc)
@@ -411,6 +435,39 @@ def _deck_browser() -> str | None:
         except OSError:
             continue
     return None
+
+
+def _deck_open_dashboard() -> None:
+    """Open the dashboard: prefer the installed DikGun Studio desktop app (only
+    one instance - WebView2 rejects a second with the same data folder), fall
+    back to the browser UI served by the Command Center."""
+    import os as _os
+    import subprocess as _sp
+    already = False
+    try:
+        out = _sp.run(["tasklist", "/FI", "IMAGENAME eq dikgun-studio.exe", "/FO", "CSV"],
+                      capture_output=True, text=True, timeout=8, check=True).stdout or ""
+        already = "dikgun-studio.exe" in out
+    except Exception:  # noqa: BLE001
+        already = False
+    if already:
+        log.info("deck dashboard: DikGun Studio already running")
+        return
+    repo = Path(__file__).resolve().parent.parent
+    candidates = [
+        Path(_os.environ.get("LOCALAPPDATA", "")) / "DikGunStudio" / "app" / "dikgun-studio.exe",
+        repo / "dikgun-studio" / "src-tauri" / "target" / "release" / "dikgun-studio.exe",
+        repo / "dikgun-studio" / "src-tauri" / "target" / "debug" / "dikgun-studio.exe",
+    ]
+    for exe in candidates:
+        if exe.is_file():
+            try:
+                _sp.Popen([str(exe)], cwd=str(exe.parent),
+                          creationflags=_sp.DETACHED_PROCESS | _sp.CREATE_NEW_PROCESS_GROUP)
+                return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dashboard app launch failed: %s", exc)
+    _deck_open_browser("http://127.0.0.1:7477/", "dashboard")
 
 
 def _deck_open_browser(url: str, name: str) -> None:
