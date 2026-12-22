@@ -15,6 +15,7 @@
 mod cc;
 mod clips;
 mod obs;
+mod screen;
 mod stack;
 mod tl;
 mod ws;
@@ -122,6 +123,23 @@ fn clip_watch_state(state: State<'_, ClipWatch>) -> Result<Value, String> {
     }))
 }
 
+// ------------------------------------------------------- Display (screen) hook
+
+#[tauri::command]
+fn screen_list() -> Result<Value, String> {
+    Ok(screen::list())
+}
+
+#[tauri::command]
+fn screen_apply(preset: String, monitor: Option<usize>) -> Result<Value, String> {
+    screen::apply(&preset, monitor)
+}
+
+#[tauri::command]
+fn screen_match(preset: String, tiktok: Option<bool>) -> Result<Value, String> {
+    screen::stream_match(&preset, tiktok.unwrap_or(false))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(ClipWatch {
@@ -144,6 +162,9 @@ pub fn run() {
             convert_all_clips,
             set_clip_watch,
             clip_watch_state,
+            screen_list,
+            screen_apply,
+            screen_match,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

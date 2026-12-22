@@ -9,7 +9,7 @@ function now() {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<"live" | "clips" | "log">("live");
+  const [tab, setTab] = useState<"live" | "clips" | "display" | "log">("live");
   const [log, setLog] = useState<Log[]>([]);
   const [stack, setStack] = useState<any>(null);
   const [cc, setCc] = useState<any>(null);
@@ -23,6 +23,19 @@ export default function App() {
   const [watch, setWatch] = useState(false);
   const [goLive, setGoLive] = useState({ twitch: false, tiktok: true, title: "DikGun LIVE", tlScene: "" });
   const [busy, setBusy] = useState("");
+  const [screen, setScreen] = useState<any>(null);
+  const [screenMon, setScreenMon] = useState(0);
+  const [screenMatch, setScreenMatch] = useState(true);
+  const [screenTikTok, setScreenTikTok] = useState(false);
+
+  const refreshScreen = async () => {
+    try {
+      const v: any = await invoke("screen_list");
+      setScreen(v);
+    } catch (e) {
+      addLog(`screen list failed: ${e}`, "err");
+    }
+  };
 
   const addLog = (text: string, kind?: "ok" | "err") =>
     setLog((l) => [...l.slice(-300), { t: now(), text, kind }]);
@@ -77,6 +90,7 @@ export default function App() {
   useEffect(() => {
     refresh();
     refreshClips();
+    refreshScreen();
     const t = setInterval(refresh, 4000);
     const t2 = setInterval(refreshClips, 8000);
     const un1 = listen("clip-converted", (ev: any) => {
@@ -127,6 +141,9 @@ export default function App() {
           </button>
           <button className={tab === "clips" ? "active" : ""} onClick={() => setTab("clips")}>
             ✂️ Clips & Edit
+          </button>
+          <button className={tab === "display" ? "active" : ""} onClick={() => { setTab("display"); refreshScreen(); }}>
+            🖥 Display
           </button>
           <button className={tab === "log" ? "active" : ""} onClick={() => setTab("log")}>
             📜 Log
@@ -385,6 +402,82 @@ export default function App() {
                   ))}
                 </tbody>
               </table>
+            </section>
+          </div>
+        )}
+
+        {tab === "display" && (
+          <div className="grid">
+            <section className="card wide">
+              <h2>Monitors — screen presets (dikgun-display)</h2>
+              <div className="row">
+                {(screen?.monitors ?? []).map((m: any) => (
+                  <button
+                    key={m.index}
+                    className={screenMon === m.index ? "active" : ""}
+                    onClick={() => setScreenMon(m.index)}
+                    title={m.device}
+                  >
+                    <b>{m.name}</b> · {m.vendor} {m.code} · {m.width}×{m.height} @ {m.hz} Hz
+                    {m.primary ? " · primary" : ""}
+                    {m.active ? ` · ${m.active}` : ""}
+                  </button>
+                ))}
+                {!screen && <span className="muted">loading…</span>}
+              </div>
+              <div className="row">
+                {(screen?.presets ?? []).map((p: any) => (
+                  <button
+                    key={p.id}
+                    disabled={!!busy}
+                    onClick={() =>
+                      run(
+                        `screen ${p.id}`,
+                        async () => {
+                          const r = await invoke("screen_apply", { preset: p.id, monitor: screenMon });
+                          if (screenMatch) {
+                            await invoke("screen_match", { preset: p.id, tiktok: screenTikTok });
+                          }
+                          refreshScreen();
+                          return r;
+                        },
+                        `${p.name} applied${screenMatch ? " + stream match" : ""}`,
+                      )
+                    }
+                  >
+                    {p.name} <span className="muted">{p.hint}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="row">
+                <label>
+                  <input type="checkbox" checked={screenMatch} onChange={(e) => setScreenMatch(e.target.checked)} />
+                  Match stream when a preset is applied (OBS RT Gamma)
+                </label>
+                <label>
+                  <input type="checkbox" checked={screenTikTok} onChange={(e) => setScreenTikTok(e.target.checked)} />
+                  also TikTok LIVE Studio colour adjust
+                </label>
+                <button
+                  disabled={!!busy}
+                  onClick={() =>
+                    run(
+                      "screen match",
+                      () =>
+                        invoke("screen_match", {
+                          preset: screen?.monitors?.[screenMon]?.active ?? "night",
+                          tiktok: screenTikTok,
+                        }),
+                    )
+                  }
+                >
+                  Re-apply stream match
+                </button>
+              </div>
+              <div className="muted">
+                The monitor preset is a gamma ramp on the display itself — a capture never sees it. “Match stream” lifts the
+                OBS game-capture colour filter (RT Gamma) to the same look; Gamma 1 uses your known-good day-lift values.
+              </div>
             </section>
           </div>
         )}

@@ -1,0 +1,23 @@
+[package]
+name = "dikgun-display"
+version = "0.2.0"
+edition = "2021"
+description = "DikGun Display - monitor colour presets (Night / day) with global hotkeys, a Rust replacement for RivaTuner's colour profiles"
+
+[dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_ColorSystem",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_LibraryLoader",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
