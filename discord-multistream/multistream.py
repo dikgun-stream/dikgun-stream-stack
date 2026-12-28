@@ -139,8 +139,12 @@ def pick_monitor(cfg: dict) -> dict:
     if sel == "primary":
         return next((m for m in mons if m["primary"]), mons[0])
     if sel == "auto":
+        # After the Dec-27 cable swap the streams wall lives on the HP P204
+        # (1600x900 - the smallest non-primary screen, the "streaming screen").
+        # The Hisense (largest non-primary) is the leftover screen where
+        # Discord goes when the SQUAD wall opens.
         non_primary = [m for m in mons if not m["primary"]] or mons
-        return max(non_primary, key=lambda m: m["work"][2] * m["work"][3])
+        return min(non_primary, key=lambda m: m["work"][2] * m["work"][3])
     try:
         idx = int(sel)
         return next(m for m in mons if m["index"] == idx)
