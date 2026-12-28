@@ -22,6 +22,7 @@ SWP_NOACTIVATE = 0x0010
 SWP_NOCOPYBITS = 0x0100
 SWP_ASYNCWINDOWPOS = 0x4000
 SW_RESTORE = 9
+SW_SHOWNOACTIVATE = 4
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
@@ -105,8 +106,12 @@ def stream_popouts() -> list[dict]:
 def place_window(hwnd: int, x: int, y: int, w: int, h: int, label: str = "",
                  attempts: int = 3) -> tuple[bool, tuple[int, int, int, int]]:
     """Place a window so its VISIBLE frame lands exactly on (x, y, w, h)."""
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    time.sleep(0.12)
+    # Never activate the window. A plain ShowWindow(SW_RESTORE) *activates* -
+    # that is what stole focus from the game on every resync. Only restore a
+    # minimised window, and do that without activation.
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        time.sleep(0.12)
     rx, ry, rw, rh = _window_rect(hwnd)
     vx, vy, vw, vh = _visible_rect(hwnd)
     # Per-side invisible frame that Windows/DWM keeps around the visible content.
@@ -125,3 +130,98 @@ def place_window(hwnd: int, x: int, y: int, w: int, h: int, label: str = "",
                 abs(last[2] - w) <= 2 and abs(last[3] - h) <= 2):
             return True, last
     return False, last
+
+
+# ---------------------------------------------------------------------------
+# Focus helpers + generic window lookup
+#
+# The wall used to call ShowWindow(SW_RESTORE) and re-dispatch Discord's
+# popout action every 6 s resync. Both made Windows focus a stream popout and
+# took focus away from the game ("the mouse just leaves the game"). Everything
+# here exists so that popout churn never costs the player the foreground.
+
+user32.GetForegroundWindow.restype = wt.HWND
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+user32.AttachThreadInput.restype = wt.BOOL
+user32.IsWindow.argtypes = [wt.HWND]
+user32.IsWindow.restype = wt.BOOL
+user32.IsIconic.argtypes = [wt.HWND]
+user32.IsIconic.restype = wt.BOOL
+user32.SwitchToThisWindow.argtypes = [wt.HWND, wt.BOOL]
+kernel32.GetCurrentThreadId.restype = wt.DWORD
+
+
+def get_foreground_window() -> int:
+    try:
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def restore_foreground(hwnd: int) -> bool:
+    """Give focus back to `hwnd` after something (a new popout) stole it."""
+    try:
+        if not hwnd or not user32.IsWindow(hwnd):
+            return False
+        if user32.GetForegroundWindow() == hwnd:
+            return True
+        fg = user32.GetForegroundWindow()
+        fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        cur_tid = kernel32.GetCurrentThreadId()
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+        ok = bool(user32.SetForegroundWindow(hwnd))
+        if not ok:
+            try:
+                ok = bool(user32.SwitchToThisWindow(hwnd, True))
+            except Exception:
+                pass
+        if attached:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+        return ok
+    except Exception:
+        return False
+
+
+def all_windows() -> list[dict]:
+    """Visible top-level windows of any process (title, pid, process, rects)."""
+    out: list[dict] = []
+
+    def _cb(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 2)
+        user32.GetWindowTextW(hwnd, buf, length + 2)
+        title = buf.value.strip()
+        if not title:
+            return True
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        out.append({"hwnd": hwnd, "title": title, "pid": pid.value,
+                    "proc": _process_name(pid.value),
+                    "rect": _window_rect(hwnd), "visible_rect": _visible_rect(hwnd)})
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    return out
+
+
+def discord_main_window() -> dict | None:
+    """The Discord client window (not a stream popout)."""
+    cands = []
+    for w in windows():
+        t = html.unescape(w["title"])
+        if t.endswith("'s Stream") or t.endswith("\u2019s Stream"):
+            continue
+        cands.append(w)
+    if not cands:
+        return None
+    return max(cands, key=lambda w: w["rect"][2] * w["rect"][3])

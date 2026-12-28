@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
     Streamer Mode for DikGun. Puts the machine into a clean streaming desktop and
-    tiles the streaming apps onto the Hisense monitor.
+    tiles the streaming apps onto the HP monitor (the streaming screen).
 
 .DESCRIPTION
     -Mode stream  : hides desktop icons, auto-hides the taskbar, launches + tiles
-                    OBS, dashboard, chat and Stream Dock on the Hisense.
+                    OBS, dashboard, chat and Stream Dock on the HP monitor.
     -Mode dev     : same tiling, but ALSO Streamer.bot + DeepSeek Harness, and
                     nothing is hidden (a dev box should stay usable).
     -Restore      : undo (taskbar + icons back to how they were).
@@ -18,7 +18,8 @@
         Non-persistent by design -- it self-heals on reboot / explorer restart.
       * All three monitors are 96 DPI, so pixel maths is exact. DPI awareness is
         still set first, because an unaware process gets virtualised coordinates.
-      * The Hisense sits at Y = -17. Nothing here may assume non-negative coords.
+      * The monitors are not at non-negative coords (the HP sits at Y = -900 and
+        the Hisense at Y = -193). Nothing here may assume non-negative coords.
 #>
 
 [CmdletBinding()]
@@ -105,11 +106,14 @@ try {
 } catch { [W]::SetProcessDPIAware() | Out-Null }
 
 # ------------------------------------------------------------------- constants
-# Hisense is DISPLAY1: 1920x1080 at (1920,-17). Full height because auto-hide is on.
-$MON_X = 1920
-$MON_Y = -17
-$MON_W = 1920
-$MON_H = 1080
+# The streaming screen is the HP P204: 1600x900 at (182,-900) - full height
+# because auto-hide is on. (After the Dec-27 cable swap the displays are:
+#   \\.\DISPLAY1 Hisense 1920x1080@60 at (1920,-193), \\.\DISPLAY2 ZOWIE primary
+#   1920x1080@240 at (0,0), \\.\DISPLAY3 HP P204 1600x900@60 at (182,-900).)
+$MON_X = 182
+$MON_Y = -900
+$MON_W = 1600
+$MON_H = 900
 
 $SWP_FLAGS = 0x0114 + 0x4000      # NOZORDER|NOACTIVATE|NOCOPYBITS + ASYNCWINDOWPOS
 $ABM_SETSTATE = 0x0A
@@ -124,7 +128,15 @@ $DSH_EXE = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\DeepSeek Harness.exe"
 $DASH_URL = 'http://127.0.0.1:7475/'
 # TikTok LIVE Studio integration (see <repo>\tiktok\README.md)
 $TIKTOK_DIR = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'tiktok'
-$LS_EXE = 'C:\Program Files\TikTok LIVE Studio\1.40.2\TikTok LIVE Studio.exe'
+# LIVE Studio auto-updates itself into a new version folder (1.40.2 -> 1.41.2 ...),
+# so resolve the newest installed version instead of pinning one.
+$LS_DIR = 'C:\Program Files\TikTok LIVE Studio'
+$LS_EXE = Get-ChildItem $LS_DIR -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+    Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending |
+    ForEach-Object { Join-Path $_.FullName 'TikTok LIVE Studio.exe' } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $LS_EXE) { $LS_EXE = Join-Path $LS_DIR '1.41.2\TikTok LIVE Studio.exe' }
 $lsPred = { param($p) $p.ProcessName -eq 'TikTok LIVE Studio' }
 $CHAT_URL = 'http://127.0.0.1:7475/chatroom'
 
@@ -553,7 +565,8 @@ $dshH = if ($Mode -eq 'dev' -and -not $DryRun) { Wait-WindowHandle -Predicate $d
 # Tiles smaller than these are silently clamped by the app and then overlap.
 #   OBS 1241x496 | Stream Dock 1202x832 | Streamer.bot 720x640
 #   DeepSeek Harness 522x601 | Chromium app window 286x193
-$HISENSE = @{ X = 1920; Y = -17;  W = 1920; H = 1080 }
+# Monitor geometry after the Dec-27 cable swap (verified in the console session).
+$HISENSE = @{ X = 1920; Y = -193; W = 1920; H = 1080 }
 $HP      = @{ X = 182;  Y = -900; W = 1600; H = 900 }
 $ZOWIE   = @{ X = 0;    Y = 0;    W = 1920; H = 1080 }
 
@@ -561,12 +574,16 @@ $OBS_MIN_W = 1241
 $DOCK_MIN_W = 1202
 $DOCK_MIN_H = 832
 
-# Hisense: OBS takes its minimum width, the rest of the column takes the browsers.
-Place-Window $obsH $HISENSE.X $HISENSE.Y $OBS_MIN_W $HISENSE.H 'OBS'
-$colX = $HISENSE.X + $OBS_MIN_W          # 3161
-$colW = $HISENSE.W - $OBS_MIN_W          # 679
-Place-Window $dashH $colX $HISENSE.Y              $colW 360 'dashboard'
-Place-Window $chatH $colX ($HISENSE.Y + 360)      $colW 360 'chat'
+# Tiling target is the HP now (1600x900) - the streaming tiles moved off the
+# Hisense. OBS takes its minimum width on the left; the remaining 359px column
+# holds dashboard over chat, split evenly down the 900px height.
+$STREAM = $HP
+Place-Window $obsH $STREAM.X $STREAM.Y $OBS_MIN_W $STREAM.H 'OBS'
+$colX = $STREAM.X + $OBS_MIN_W          # 1423
+$colW = $STREAM.W - $OBS_MIN_W          # 359
+$half = [int]($STREAM.H / 2)            # 450
+Place-Window $dashH $colX $STREAM.Y               $colW $half               'dashboard'
+Place-Window $chatH $colX ($STREAM.Y + $half)     $colW ($STREAM.H - $half) 'chat'
 
 # TikTok LIVE Studio is the TikTok encoder and nothing more in this workflow:
 # our deck keys and the overlay server drive it. Minimise it so it never takes a
