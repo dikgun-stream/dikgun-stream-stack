@@ -313,6 +313,23 @@ def tile_windows() -> int:
 def handle_trigger(cmd: str) -> bool:
     """Run one command; returns whether the wall is now active."""
     fg = w32.get_foreground_window()
+    starting = cmd != "stop"
+    if cmd != "stop":
+        try:
+            st0 = plugin_status()
+            starting = not bool(st0.get("active"))
+        except Exception:
+            starting = True
+    if starting:
+        # Put the OBS gamma-filtered Program projector up first: the SquadWall
+        # Go Live picker prefers that window over the raw game window, so the
+        # Discord stream carries the RivaTuner screen-match filter.
+        try:
+            import gamma_match
+            gp = gamma_match.prepare_projector()
+            log("gamma projector: " + json.dumps(gp)[:300])
+        except Exception as exc:
+            log(f"gamma projector error: {exc}")
     if cmd == "wall":
         r = plugin_sync()
     elif cmd == "stop":
@@ -341,6 +358,11 @@ def handle_trigger(cmd: str) -> bool:
         n = close_all_popouts()
         if n:
             log(f"closed {n} popout window(s)")
+        try:
+            import gamma_match
+            log("gamma projector closed: " + json.dumps(gamma_match.close_projector()))
+        except Exception:
+            pass
     w32.restore_foreground(fg)
     return active
 
@@ -396,6 +418,14 @@ def main() -> int:
                     n = tile_windows()
                     if n:
                         log(f"resync tiled {n} window(s)")
+                    try:
+                        import gamma_match
+                        gs = gamma_match.sync_filter()
+                        if gs.get("ok") and not gamma_match._projector_window():
+                            gp = gamma_match.prepare_projector()
+                            log("gamma projector reopened: " + json.dumps(gp)[:200])
+                    except Exception as exc:
+                        log(f"gamma sync error: {exc}")
                     st = plugin_status()
                     active = bool(st.get("active"))
                 except Exception as exc:

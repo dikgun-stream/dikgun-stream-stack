@@ -73,3 +73,31 @@ Logs: `%LOCALAPPDATA%\SquadStream\squad.log`. Config:
 - Discord updates can rewrite its Run entry; re-run `install-autostart.ps1` if
   `wall.py status` says CDP is unreachable.
 
+
+## Gamma match for the Discord stream (2026-12-29)
+
+RivaTuner's Night / Gamma 1 / Gamma 2 profiles are a GPU gamma ramp on the
+BenQ — a capture never sees them, and Discord has no colour filter of its own.
+So the SQUAD flow routes Go Live through OBS's filtered Program output:
+
+1. `gamma_match.py` reads the primary display's gamma ramp and recognises the
+   active RivaTuner preset (Night / Gamma 1 / Gamma 2).
+2. It starts OBS (if needed, `--profile Untitled --collection DikGun`), sets
+   the `RT Gamma` color_filter_v2 filter on every game_capture source to the
+   screen-match values (the same table DikGun Studio's Display tab uses:
+   Night γ .55 / c .04 / s .08 · Gamma 1 γ .35 / c .06 / s .10 · Gamma 2
+   γ .42 / c .05 / s .09), and opens a windowed Program projector via
+   obs-websocket `OpenVideoMixProjector` (monitorIndex -1).
+3. The SquadWall plugin's Go Live picker (`streamMatch`, default "Projector")
+   picks the `Projector - Program` window instead of the raw game window, so
+   the Discord stream shows the gamma-corrected game (the program scene is
+   GAME_Tarkov with only the game capture enabled — no camera/overlays).
+4. The helper keeps the filter in sync on each resync (preset changes are
+   picked up) and closes the projector when the wall stops.
+   OBS is left running (its main window is sent to the back).
+
+Files: `gamma_match.py` (new), `squad_helper.py` (prepare on SQUAD start,
+sync on resync, close on stop), `vencord-plugin/squadWall/index.tsx` (the
+`streamMatch` preference — deployed to %APPDATA%\Vencord\dist).
+
+CLI: `python gamma_match.py status | prepare | sync | close`.
